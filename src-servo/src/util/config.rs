@@ -48,6 +48,9 @@ impl Config {
         if let Some(v) = db.load_config_item("restore_session") {
             cached.restore_session = v != "false";
         }
+        if let Some(v) = db.load_config_item("show_bookmarks_bar") {
+            cached.show_bookmarks_bar = v == "true";
+        }
 
         adblock_rules::set_active_level(cached.adblock_level);
 
@@ -83,6 +86,10 @@ impl Config {
 
     pub fn restore_session(&self) -> bool {
         self.cached.borrow().restore_session
+    }
+
+    pub fn show_bookmarks_bar(&self) -> bool {
+        self.cached.borrow().show_bookmarks_bar
     }
 
     pub fn set_homepage(&self, value: &str) -> Result<(), String> {
@@ -162,6 +169,15 @@ impl Config {
         Ok(())
     }
 
+    pub fn set_show_bookmarks_bar(&self, value: bool) -> Result<(), String> {
+        let s = if value { "true" } else { "false" };
+        self.db
+            .save_config_item("show_bookmarks_bar", s)
+            .map_err(|e| e.to_string())?;
+        self.cached.borrow_mut().show_bookmarks_bar = value;
+        Ok(())
+    }
+
     pub fn reset_to_defaults(&self) -> Result<(), String> {
         let defaults = AppConfig::default();
         self.set_homepage(&defaults.homepage)?;
@@ -171,6 +187,7 @@ impl Config {
         self.set_adblock_level(defaults.adblock_level)?;
         self.set_user_agent(&defaults.user_agent)?;
         self.set_restore_session(defaults.restore_session)?;
+        self.set_show_bookmarks_bar(defaults.show_bookmarks_bar)?;
         Ok(())
     }
 }

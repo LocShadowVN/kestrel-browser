@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="kestrel-bg" x1="28" y1="20" x2="228" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1A2030"/>
+      <stop offset="55%" stop-color="#10141F"/>
+      <stop offset="100%" stop-color="#090B11"/>
+    </linearGradient>
+    <linearGradient id="kestrel-rim" x1="36" y1="16" x2="220" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B455E" stop-opacity="0.9"/>
+      <stop offset="50%" stop-color="#22283A" stop-opacity="0.6"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.35"/>
+    </linearGradient>
+    <linearGradient id="falcon-wing-upper" x1="48" y1="48" x2="208" y2="140" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE68A"/>
+      <stop offset="35%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+    <linearGradient id="falcon-body" x1="76" y1="96" x2="188" y2="212" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FB923C"/>
+      <stop offset="60%" stop-color="#EA580C"/>
+      <stop offset="100%" stop-color="#B43403"/>
+    </linearGradient>
+    <linearGradient id="falcon-tail" x1="56" y1="148" x2="148" y2="214" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#9A3412"/>
+    </linearGradient>
+    <radialGradient id="falcon-glow" cx="50%" cy="46%" r="44%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Obsidian Squircle Container -->
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#kestrel-bg)" stroke="url(#kestrel-rim)" stroke-width="4"/>
+
+  <!-- Subtle Ambient Core Glow -->
+  <circle cx="128" cy="122" r="88" fill="url(#falcon-glow)"/>
+
+  <!-- Swept Secondary Tail / Lower Wing Plume -->
+  <path d="M54 176 L112 134 L148 166 L94 206 L104 174 Z" fill="url(#falcon-tail)"/>
+
+  <!-- Primary Dynamic Diving Wing & Head Crest (Aerodynamic K-Form) -->
+  <path d="M46 92 L148 50 L212 72 L176 92 L202 104 L132 132 L82 114 L118 90 L70 104 Z" fill="url(#falcon-wing-upper)"/>
+
+  <!-- Lower Swept Chest & Diving Talon Facet -->
+  <path d="M132 132 L182 112 L198 188 L156 164 L136 208 L112 134 Z" fill="url(#falcon-body)"/>
+
+  <!-- Crisp Highlight Spine Ridge -->
+  <path d="M98 92 L154 68 L194 78 L150 96 Z" fill="#FEF3C7" fill-opacity="0.34"/>
+
+  <!-- Falcon Eye Facet -->
+  <polygon points="168,74 180,77 171,82" fill="#FFFBEB"/>
+</svg>

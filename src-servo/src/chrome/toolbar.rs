@@ -1,7 +1,7 @@
 // src-servo/src/chrome/toolbar.rs
 #![forbid(unsafe_code)]
-//! Toolbar — Các nút điều hướng SVG + Omnibox (tích hợp sẵn Star, Zoom & Shields)
-//! + Thanh tiến trình nội suy 60fps + Find Bar (Ctrl+F kèm bộ đếm kết quả) + Menu.
+//! Toolbar — Các nút điều hướng SVG + Omnibox (tích hợp Site Info, Autocomplete, Star, Zoom & Shields)
+//! + Thanh tiến trình 60fps + Bookmarks Bar (Ctrl+Shift+B) + Find Bar (Ctrl+F) + Menu tích hợp Zoom & Theme.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -11,13 +11,16 @@ use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Box as GtkBox, Button, Entry, EventControllerKey, Image, Label, MenuButton, Orientation,
-    Popover, ProgressBar, Revealer, RevealerTransitionType, Separator,
+    Box as GtkBox, Button, Entry, EventControllerKey, EventSequenceState, GestureClick, Image,
+    Label, MenuButton, Orientation, PolicyType, Popover, ProgressBar, Revealer,
+    RevealerTransitionType, ScrolledWindow, Separator,
 };
 
 use crate::chrome::adblock_button::{AdblockButton, AdblockLevel};
 use crate::chrome::icons;
 use crate::chrome::omnibox::Omnibox;
+
+type BookmarkBarCallback = Rc<dyn Fn(&str, bool)>;
 
 pub struct Toolbar {
     wrapper: GtkBox,
@@ -32,6 +35,9 @@ pub struct Toolbar {
     bookmarks_btn: Button,
     adblock: Rc<AdblockButton>,
     progress: ProgressBar,
+    bookmarks_revealer: Revealer,
+    bookmarks_strip: GtkBox,
+    bookmark_bar_cb: Rc<RefCell<Option<BookmarkBarCallback>>>,
     find_revealer: Revealer,
     find_entry: Entry,
     find_status: Label,
@@ -39,14 +45,22 @@ pub struct Toolbar {
     find_next: Button,
     find_close: Button,
     popover: Popover,
+    zoom_title: Label,
+    zoom_out_btn: Button,
+    zoom_reset_btn: Button,
+    zoom_in_btn: Button,
+    fullscreen_btn: Button,
     menu_new_tab: Button,
     menu_reopen_tab: Button,
     menu_find: Button,
+    menu_bookmarks_bar: Button,
+    menu_theme: Button,
     menu_history: Button,
     menu_settings: Button,
     menu_bookmarks: Button,
     menu_about: Button,
     menu_quit: Button,
+    vi: Cell<bool>,
     #[allow(dead_code)]
     menu: MenuButton,
 }
@@ -101,23 +115,67 @@ impl Toolbar {
         );
         bookmarks_btn.add_css_class("kestrel-toolbar-button");
 
-        let menu_new_tab = menu_item_with_icon(
-            icons::PLUS,
-            "tab-new-symbolic",
-            "New Tab",
-            "Ctrl+T",
+        // ---- Inline Zoom Controls Row inside App Menu ----
+        let zoom_row = GtkBox::new(Orientation::Horizontal, 6);
+        zoom_row.add_css_class("kestrel-zoom-row");
+
+        let zoom_title = Label::new(Some("Zoom"));
+        zoom_title.add_css_class("kestrel-zoom-label");
+        zoom_title.set_xalign(0.0);
+        zoom_title.set_hexpand(true);
+
+        let zoom_out_btn =
+            icons::svg_button(icons::MINUS, "zoom-out-symbolic", 14, "Zoom Out (Ctrl+-)");
+        zoom_out_btn.add_css_class("kestrel-zoom-btn");
+
+        let zoom_reset_btn = Button::with_label("100%");
+        zoom_reset_btn.add_css_class("kestrel-zoom-btn");
+        zoom_reset_btn.set_tooltip_text(Some("Reset Zoom (Ctrl+0)"));
+
+        let zoom_in_btn =
+            icons::svg_button(icons::PLUS, "zoom-in-symbolic", 14, "Zoom In (Ctrl++)");
+        zoom_in_btn.add_css_class("kestrel-zoom-btn");
+
+        let fullscreen_btn = icons::svg_button(
+            icons::FULLSCREEN_ICON,
+            "view-fullscreen-symbolic",
+            14,
+            "Fullscreen (F11)",
         );
+        fullscreen_btn.add_css_class("kestrel-zoom-btn");
+
+        zoom_row.append(&zoom_title);
+        zoom_row.append(&zoom_out_btn);
+        zoom_row.append(&zoom_reset_btn);
+        zoom_row.append(&zoom_in_btn);
+        zoom_row.append(&fullscreen_btn);
+
+        let menu_new_tab =
+            menu_item_with_icon(icons::PLUS, "tab-new-symbolic", "New Tab", "Ctrl+T");
         let menu_reopen_tab = menu_item_with_icon(
             icons::HISTORY_ICON,
-            "document-Revert-symbolic",
+            "document-revert-symbolic",
             "Reopen Closed Tab",
             "Ctrl+Shift+T",
         );
+        menu_reopen_tab.set_sensitive(false);
         let menu_find = menu_item_with_icon(
             icons::SEARCH_ICON,
             "edit-find-symbolic",
             "Find in Page",
             "Ctrl+F",
+        );
+        let menu_bookmarks_bar = menu_item_with_icon(
+            icons::BOOKMARKS_BAR_ICON,
+            "view-list-symbolic",
+            "Bookmarks Bar",
+            "Ctrl+Shift+B",
+        );
+        let menu_theme = menu_item_with_icon(
+            icons::THEME_ICON,
+            "weather-clear-night-symbolic",
+            "Toggle Dark / Light",
+            "",
         );
         let menu_bookmarks = menu_item_with_icon(
             icons::BOOKMARKS_ICON,
@@ -137,12 +195,8 @@ impl Toolbar {
             "Settings",
             "Ctrl+,",
         );
-        let menu_about = menu_item_with_icon(
-            icons::INFO_ICON,
-            "help-about-symbolic",
-            "About Kestrel",
-            "",
-        );
+        let menu_about =
+            menu_item_with_icon(icons::INFO_ICON, "help-about-symbolic", "About Kestrel", "");
         let menu_quit = menu_item_with_icon(
             icons::QUIT_ICON,
             "application-exit-symbolic",
@@ -155,12 +209,21 @@ impl Toolbar {
         menu_box.append(&menu_new_tab);
         menu_box.append(&menu_reopen_tab);
         menu_box.append(&menu_find);
+
+        let sep0 = Separator::new(Orientation::Horizontal);
+        sep0.add_css_class("kestrel-menu-separator");
+        menu_box.append(&sep0);
+        menu_box.append(&zoom_row);
+
         let sep1 = Separator::new(Orientation::Horizontal);
         sep1.add_css_class("kestrel-menu-separator");
         menu_box.append(&sep1);
+        menu_box.append(&menu_bookmarks_bar);
         menu_box.append(&menu_bookmarks);
         menu_box.append(&menu_history);
+        menu_box.append(&menu_theme);
         menu_box.append(&menu_settings);
+
         let sep2 = Separator::new(Orientation::Horizontal);
         sep2.add_css_class("kestrel-menu-separator");
         menu_box.append(&sep2);
@@ -191,7 +254,25 @@ impl Toolbar {
         progress.set_fraction(0.0);
         progress.set_visible(false);
 
-        // --- Thanh Tìm trong trang (Find in Page — Ctrl+F) ---
+        // ---- Quick Bookmarks Bar (Ctrl+Shift+B) ----
+        let bookmarks_revealer = Revealer::builder()
+            .transition_type(RevealerTransitionType::SlideDown)
+            .transition_duration(120)
+            .reveal_child(false)
+            .build();
+        let bookmarks_strip = GtkBox::new(Orientation::Horizontal, 4);
+        bookmarks_strip.add_css_class("kestrel-bookmarks-bar");
+        let bm_scroll = ScrolledWindow::builder()
+            .hscrollbar_policy(PolicyType::Automatic)
+            .vscrollbar_policy(PolicyType::Never)
+            .hexpand(true)
+            .vexpand(false)
+            .build();
+        bm_scroll.add_css_class("kestrel-tabs-scroll");
+        bm_scroll.set_child(Some(&bookmarks_strip));
+        bookmarks_revealer.set_child(Some(&bm_scroll));
+
+        // ---- Find in Page Bar (Ctrl+F) ----
         let find_revealer = Revealer::builder()
             .transition_type(RevealerTransitionType::SlideDown)
             .transition_duration(120)
@@ -268,6 +349,7 @@ impl Toolbar {
 
         wrapper.append(&container);
         wrapper.append(&progress);
+        wrapper.append(&bookmarks_revealer);
         wrapper.append(&find_revealer);
 
         Self {
@@ -283,6 +365,9 @@ impl Toolbar {
             bookmarks_btn,
             adblock,
             progress,
+            bookmarks_revealer,
+            bookmarks_strip,
+            bookmark_bar_cb: Rc::new(RefCell::new(None)),
             find_revealer,
             find_entry,
             find_status,
@@ -290,14 +375,22 @@ impl Toolbar {
             find_next,
             find_close,
             popover,
+            zoom_title,
+            zoom_out_btn,
+            zoom_reset_btn,
+            zoom_in_btn,
+            fullscreen_btn,
             menu_new_tab,
             menu_reopen_tab,
             menu_find,
+            menu_bookmarks_bar,
+            menu_theme,
             menu_history,
             menu_settings,
             menu_bookmarks,
             menu_about,
             menu_quit,
+            vi: Cell::new(false),
             menu,
         }
     }
@@ -317,6 +410,180 @@ impl Toolbar {
     pub fn set_nav_state(&self, can_go_back: bool, can_go_forward: bool) {
         self.back.set_sensitive(can_go_back);
         self.forward.set_sensitive(can_go_forward);
+    }
+
+    pub fn set_reopen_enabled(&self, enabled: bool) {
+        self.menu_reopen_tab.set_sensitive(enabled);
+    }
+
+    pub fn set_zoom_percent(&self, percent: u32) {
+        self.omnibox.set_zoom_percent(percent);
+        self.zoom_reset_btn.set_label(&format!("{}%", percent));
+    }
+
+    pub fn set_bookmarks_bar_visible(&self, visible: bool) {
+        self.bookmarks_revealer.set_reveal_child(visible);
+    }
+
+    pub fn on_bookmark_bar_open<F: Fn(&str, bool) + 'static>(&self, cb: F) {
+        *self.bookmark_bar_cb.borrow_mut() = Some(Rc::new(cb));
+    }
+
+    pub fn refresh_bookmarks_bar(&self, items: &[(String, String)]) {
+        while let Some(child) = self.bookmarks_strip.first_child() {
+            self.bookmarks_strip.remove(&child);
+        }
+        if items.is_empty() {
+            let empty = Label::new(Some(if self.vi.get() {
+                "Chưa có dấu trang — nhấn ★ hoặc Ctrl+D để lưu trang nhanh vào đây"
+            } else {
+                "No bookmarks yet — press ★ or Ctrl+D to pin pages here"
+            }));
+            empty.add_css_class("kestrel-bm-empty");
+            self.bookmarks_strip.append(&empty);
+            return;
+        }
+        for (url, title) in items.iter().take(24) {
+            let short_title = if title.trim().is_empty() {
+                url::Url::parse(url)
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_string))
+                    .unwrap_or_else(|| url.clone())
+            } else {
+                title.clone()
+            };
+
+            let pill = Button::new();
+            pill.add_css_class("kestrel-bm-pill");
+            pill.set_tooltip_text(Some(url));
+
+            let row = GtkBox::new(Orientation::Horizontal, 5);
+            let star = icons::svg_image(icons::STAR_FILLED, "starred-symbolic", 12);
+            star.add_css_class("kestrel-color-icon");
+            let lbl = Label::new(Some(&short_title));
+            lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            lbl.set_max_width_chars(18);
+            row.append(&star);
+            row.append(&lbl);
+            pill.set_child(Some(&row));
+
+            {
+                let url_c = url.clone();
+                let cb_c = self.bookmark_bar_cb.clone();
+                pill.connect_clicked(move |_| {
+                    if let Some(cb) = cb_c.borrow().as_ref() {
+                        cb(&url_c, false);
+                    }
+                });
+            }
+            {
+                let url_c = url.clone();
+                let cb_c = self.bookmark_bar_cb.clone();
+                let middle = GestureClick::new();
+                middle.set_button(2);
+                middle.connect_released(move |g, _, _, _| {
+                    g.set_state(EventSequenceState::Claimed);
+                    if let Some(cb) = cb_c.borrow().as_ref() {
+                        cb(&url_c, true);
+                    }
+                });
+                pill.add_controller(middle);
+            }
+
+            self.bookmarks_strip.append(&pill);
+        }
+    }
+
+    pub fn set_language(&self, vi: bool) {
+        self.vi.set(vi);
+        self.omnibox.set_language(vi);
+        self.adblock.set_language(vi);
+
+        self.back.set_tooltip_text(Some(if vi {
+            "Quay lại (Alt+Left)"
+        } else {
+            "Back (Alt+Left)"
+        }));
+        self.forward.set_tooltip_text(Some(if vi {
+            "Tiến tới (Alt+Right)"
+        } else {
+            "Forward (Alt+Right)"
+        }));
+        self.home.set_tooltip_text(Some(if vi {
+            "Trang chủ (Alt+Home)"
+        } else {
+            "Home (Alt+Home)"
+        }));
+        self.bookmarks_btn.set_tooltip_text(Some(if vi {
+            "Dấu trang (Ctrl+B)"
+        } else {
+            "Bookmarks (Ctrl+B)"
+        }));
+        self.menu.set_tooltip_text(Some(if vi {
+            "Trình đơn Kestrel"
+        } else {
+            "Kestrel Menu"
+        }));
+        self.find_entry.set_placeholder_text(Some(if vi {
+            "Tìm trong trang..."
+        } else {
+            "Find in page..."
+        }));
+        self.zoom_title
+            .set_text(if vi { "Thu phóng" } else { "Zoom" });
+
+        set_menu_item_label(&self.menu_new_tab, if vi { "Tab mới" } else { "New Tab" });
+        set_menu_item_label(
+            &self.menu_reopen_tab,
+            if vi {
+                "Mở lại tab vừa đóng"
+            } else {
+                "Reopen Closed Tab"
+            },
+        );
+        set_menu_item_label(
+            &self.menu_find,
+            if vi {
+                "Tìm trong trang"
+            } else {
+                "Find in Page"
+            },
+        );
+        set_menu_item_label(
+            &self.menu_bookmarks_bar,
+            if vi {
+                "Thanh dấu trang"
+            } else {
+                "Bookmarks Bar"
+            },
+        );
+        set_menu_item_label(
+            &self.menu_theme,
+            if vi {
+                "Đổi chế độ Sáng / Tối"
+            } else {
+                "Toggle Dark / Light"
+            },
+        );
+        set_menu_item_label(
+            &self.menu_bookmarks,
+            if vi { "Dấu trang" } else { "Bookmarks" },
+        );
+        set_menu_item_label(&self.menu_history, if vi { "Lịch sử" } else { "History" });
+        set_menu_item_label(&self.menu_settings, if vi { "Cài đặt" } else { "Settings" });
+        set_menu_item_label(
+            &self.menu_about,
+            if vi {
+                "Giới thiệu Kestrel"
+            } else {
+                "About Kestrel"
+            },
+        );
+        set_menu_item_label(&self.menu_quit, if vi { "Thoát" } else { "Quit" });
+    }
+
+    pub fn is_find_bar_visible(&self) -> bool {
+        self.find_revealer.reveals_child()
     }
 
     pub fn show_find_bar(&self) {
@@ -346,7 +613,11 @@ impl Toolbar {
             return;
         }
         if total == 0 {
-            self.find_status.set_text("0 results");
+            self.find_status.set_text(if self.vi.get() {
+                "0 kết quả"
+            } else {
+                "0 results"
+            });
             self.find_status.add_css_class("no-match");
         } else {
             self.find_status.set_text(&format!("{}/{}", current, total));
@@ -431,14 +702,18 @@ impl Toolbar {
         }
         self.is_loading.set(loading);
 
-        // Hủy timer cũ nếu có
         if let Some(source_id) = self.progress_timer.borrow_mut().take() {
             source_id.remove();
         }
 
+        let vi = self.vi.get();
         if loading {
             icons::set_image_svg(&self.reload_icon, icons::STOP, "process-stop-symbolic", 16);
-            self.reload.set_tooltip_text(Some("Stop / Reload"));
+            self.reload.set_tooltip_text(Some(if vi {
+                "Dừng tải trang (Esc)"
+            } else {
+                "Stop loading"
+            }));
             self.progress.set_fraction(0.15);
             self.progress.set_visible(true);
 
@@ -463,7 +738,11 @@ impl Toolbar {
                 "view-refresh-symbolic",
                 16,
             );
-            self.reload.set_tooltip_text(Some("Reload (Ctrl+R)"));
+            self.reload.set_tooltip_text(Some(if vi {
+                "Tải lại trang (Ctrl+R)"
+            } else {
+                "Reload (Ctrl+R)"
+            }));
             self.progress.set_fraction(1.0);
 
             let progress_c = self.progress.clone();
@@ -498,6 +777,41 @@ impl Toolbar {
     }
     pub fn on_bookmarks_button<F: Fn() + 'static>(&self, cb: F) {
         self.bookmarks_btn.connect_clicked(move |_| cb());
+    }
+    pub fn on_zoom_in<F: Fn() + 'static>(&self, cb: F) {
+        self.zoom_in_btn.connect_clicked(move |_| cb());
+    }
+    pub fn on_zoom_out<F: Fn() + 'static>(&self, cb: F) {
+        self.zoom_out_btn.connect_clicked(move |_| cb());
+    }
+    pub fn on_zoom_reset<F: Fn() + 'static>(&self, cb: F) {
+        let cb = Rc::new(cb);
+        {
+            let cb_c = cb.clone();
+            self.zoom_reset_btn.connect_clicked(move |_| cb_c());
+        }
+        self.omnibox.on_zoom_reset(move || cb());
+    }
+    pub fn on_fullscreen<F: Fn() + 'static>(&self, cb: F) {
+        let pop = self.popover.clone();
+        self.fullscreen_btn.connect_clicked(move |_| {
+            pop.popdown();
+            cb();
+        });
+    }
+    pub fn on_toggle_bookmarks_bar<F: Fn() + 'static>(&self, cb: F) {
+        let pop = self.popover.clone();
+        self.menu_bookmarks_bar.connect_clicked(move |_| {
+            pop.popdown();
+            cb();
+        });
+    }
+    pub fn on_toggle_theme<F: Fn() + 'static>(&self, cb: F) {
+        let pop = self.popover.clone();
+        self.menu_theme.connect_clicked(move |_| {
+            pop.popdown();
+            cb();
+        });
     }
     pub fn on_new_tab<F: Fn() + 'static>(&self, cb: F) {
         let pop = self.popover.clone();
@@ -551,6 +865,16 @@ impl Toolbar {
 
     pub fn widget(&self) -> &GtkBox {
         &self.wrapper
+    }
+}
+
+fn set_menu_item_label(btn: &Button, text: &str) {
+    if let Some(row) = btn.child().and_downcast::<GtkBox>() {
+        if let Some(first) = row.first_child() {
+            if let Some(lbl) = first.next_sibling().and_downcast::<Label>() {
+                lbl.set_text(text);
+            }
+        }
     }
 }
 

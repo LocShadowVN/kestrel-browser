@@ -56,8 +56,8 @@ pub const POLYFILL_SCRIPT: &str = r#"
                     get: function () {
                         return {
                             brands: [
-                                { brand: 'Chromium', version: '131' },
-                                { brand: 'Google Chrome', version: '131' },
+                                { brand: 'Chromium', version: '134' },
+                                { brand: 'Google Chrome', version: '134' },
                                 { brand: 'Not_A Brand', version: '24' }
                             ],
                             mobile: false,
@@ -69,7 +69,7 @@ pub const POLYFILL_SCRIPT: &str = r#"
                                     model: '',
                                     platform: 'Linux',
                                     platformVersion: '6.8.0',
-                                    uaFullVersion: '131.0.0.0'
+                                    uaFullVersion: '134.0.0.0'
                                 });
                             },
                             toJSON: function () {
@@ -173,14 +173,25 @@ pub const POLYFILL_SCRIPT: &str = r#"
         }, true);
 
         var lastHoverHref = '';
-        document.addEventListener('mouseover', function (e) {
-            var a = findAnchor(e.target);
-            var href = (a && a.href && a.href.indexOf('javascript:') !== 0) ? a.href : '';
+        function setHoverHref(href) {
             if (href !== lastHoverHref) {
                 lastHoverHref = href;
                 postToKestrel({ action: 'link-hover', url: href });
             }
+        }
+        document.addEventListener('mouseover', function (e) {
+            var a = findAnchor(e.target);
+            var href = (a && a.href && a.href.indexOf('javascript:') !== 0) ? a.href : '';
+            setHoverHref(href);
         }, { passive: true });
+        document.addEventListener('mouseleave', function () {
+            setHoverHref('');
+        }, { passive: true });
+        if (typeof window !== 'undefined') {
+            window.addEventListener('blur', function () {
+                setHoverHref('');
+            }, { passive: true });
+        }
     }
 
     // ---- 2. Anti-Adblock Defuser & Ad-Script Surrogates ----
@@ -626,11 +637,17 @@ pub const POLYFILL_SCRIPT: &str = r#"
                 findState.matches = collectTextMatches(q);
                 findState.index = backwards ? findState.matches.length - 1 : 0;
             } else {
-                var total = findState.matches.length;
-                if (backwards) {
-                    findState.index = (findState.index - 1 + total) % total;
+                var curMatch = findState.matches[findState.index];
+                if (!curMatch || !curMatch.node || curMatch.node.isConnected === false) {
+                    findState.matches = collectTextMatches(q);
+                    findState.index = backwards ? findState.matches.length - 1 : 0;
                 } else {
-                    findState.index = (findState.index + 1) % total;
+                    var total = findState.matches.length;
+                    if (backwards) {
+                        findState.index = (findState.index - 1 + total) % total;
+                    } else {
+                        findState.index = (findState.index + 1) % total;
+                    }
                 }
             }
 

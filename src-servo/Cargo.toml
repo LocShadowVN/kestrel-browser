@@ -4,7 +4,7 @@ name = "kestrel"
 version = "1.0.0-alpha"
 edition = "2021"
 authors = ["LocShadowVN"]
-description = "A lightweight, privacy-first Rust web browser built on the Servo 0.6 engine and GTK4."
+description = "A lightweight, privacy-first Rust web browser built on the Servo 0.9 engine and GTK4."
 license = "GPL-3.0-only"
 repository = "https://github.com/LocShadowVN/kestrel-browser"
 homepage = "https://github.com/LocShadowVN/kestrel-browser"
@@ -16,9 +16,8 @@ path = "src/main.rs"
 
 [dependencies]
 shared = { path = "../shared" }
-pkcs1 = { workspace = true }
 
-servo-gtk = { git = "https://github.com/LocShadowVN/servo-gtk.git", rev = "ab100f67b40183bdcd78172d61d59c4cff1e5430" }
+servo-gtk = { git = "https://github.com/LocShadowVN/servo-gtk.git", rev = "14b2acd66edb27b4befb1262d0337f3ded6b9b97" }
 
 gtk4 = { version = "0.11", features = ["v4_12"] }
 glib = { version = "0.22", features = ["v2_74"] }
@@ -49,5 +48,8 @@ section = "web"
 priority = "optional"
 assets = [
     ["../target/release/kestrel", "usr/bin/kestrel", "755"],
+    ["../assets/io.github.locshadowvn.Kestrel.desktop", "usr/share/applications/io.github.locshadowvn.Kestrel.desktop", "644"],
+    ["../assets/icons/io.github.locshadowvn.Kestrel.svg", "usr/share/icons/hicolor/scalable/apps/io.github.locshadowvn.Kestrel.svg", "644"],
+    ["../assets/icons/io.github.locshadowvn.Kestrel-symbolic.svg", "usr/share/icons/hicolor/symbolic/apps/io.github.locshadowvn.Kestrel-symbolic.svg", "644"],
     ["../README.md", "usr/share/doc/kestrel/README.md", "644"],
 ]

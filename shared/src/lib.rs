@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+pub const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct HistoryRecord {
@@ -33,6 +33,9 @@ pub struct AppConfig {
     /// Automatically restore open tabs from the previous session on startup.
     #[serde(default = "default_restore_session")]
     pub restore_session: bool,
+    /// Show the quick bookmarks bar below the navigation toolbar.
+    #[serde(default)]
+    pub show_bookmarks_bar: bool,
 }
 
 const fn default_restore_session() -> bool {
@@ -49,6 +52,7 @@ impl Default for AppConfig {
             adblock_level: 1,
             user_agent: DEFAULT_USER_AGENT.into(),
             restore_session: true,
+            show_bookmarks_bar: false,
         }
     }
 }

@@ -109,37 +109,44 @@ pub fn try_get_blob() -> Option<&'static [u8]> {
 
 /// Lấy adblock blob theo level cụ thể mà không bao giờ làm đơ luồng giao diện GTK4.
 pub fn try_get_blob_for_level(level: u8) -> Option<&'static [u8]> {
+    try_get_blob_with_actual_level(level).map(|(blob, _)| blob)
+}
+
+/// Giống `try_get_blob_for_level`, nhưng trả thêm `actual_level` thực sự của blob
+/// để caller biết khi nào blob đang là fallback tạm thời (vd: yêu cầu level 2 nhưng tạm dùng level 1)
+/// và tự động nâng cấp lên đúng level khi luồng nền biên dịch xong.
+pub fn try_get_blob_with_actual_level(level: u8) -> Option<(&'static [u8], u8)> {
     match level {
         0 => None,
         1 => {
             if let Some(b) = BLOB_STANDARD.get() {
-                return (!b.is_empty()).then_some(b.as_slice());
+                return (!b.is_empty()).then_some((b.as_slice(), 1));
             }
             // Chỉ thử đọc nhanh từ đĩa nếu luồng nền chưa giữ khóa BUILDING
             if STATE_STANDARD.load(Ordering::Acquire) == STATE_UNINIT {
                 preload_disk_cache_if_present(1);
                 if let Some(b) = BLOB_STANDARD.get() {
-                    return (!b.is_empty()).then_some(b.as_slice());
+                    return (!b.is_empty()).then_some((b.as_slice(), 1));
                 }
             }
             // Fallback tạm thời sang blob Aggressive nếu đã sẵn sàng trong RAM
             if let Some(b) = BLOB_AGGRESSIVE.get() {
-                return (!b.is_empty()).then_some(b.as_slice());
+                return (!b.is_empty()).then_some((b.as_slice(), 2));
             }
             None
         }
         _ => {
             if let Some(b) = BLOB_AGGRESSIVE.get() {
-                return (!b.is_empty()).then_some(b.as_slice());
+                return (!b.is_empty()).then_some((b.as_slice(), 2));
             }
             if STATE_AGGRESSIVE.load(Ordering::Acquire) == STATE_UNINIT {
                 preload_disk_cache_if_present(2);
                 if let Some(b) = BLOB_AGGRESSIVE.get() {
-                    return (!b.is_empty()).then_some(b.as_slice());
+                    return (!b.is_empty()).then_some((b.as_slice(), 2));
                 }
             }
             if let Some(b) = BLOB_STANDARD.get() {
-                return (!b.is_empty()).then_some(b.as_slice());
+                return (!b.is_empty()).then_some((b.as_slice(), 1));
             }
             None
         }
@@ -161,11 +168,7 @@ fn blob_path_for_level(level: u8) -> PathBuf {
 
 fn is_cosmetic_or_comment(line: &str) -> bool {
     let l = line.trim();
-    if l.is_empty()
-        || l.starts_with('!')
-        || l.starts_with('[')
-        || l.starts_with('#')
-    {
+    if l.is_empty() || l.starts_with('!') || l.starts_with('[') || l.starts_with('#') {
         return true;
     }
 

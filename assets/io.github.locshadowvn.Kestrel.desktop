@@ -1,0 +1,16 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Kestrel Browser
+GenericName=Web Browser
+GenericName[vi]=Trình duyệt Web
+Comment=Fast, lightweight, privacy-first Rust browser built on Servo 0.9
+Comment[vi]=Trình duyệt web nhẹ, nhanh và riêng tư bằng Rust trên nhân Servo 0.9
+Exec=kestrel %U
+Icon=io.github.locshadowvn.Kestrel
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=io.github.locshadowvn.Kestrel
+StartupNotify=true
+Keywords=web;browser;internet;servo;rust;privacy;adblock;

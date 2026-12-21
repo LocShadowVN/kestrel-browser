@@ -1,17 +1,18 @@
 // src-servo/src/internal_pages/history.rs
+#![forbid(unsafe_code)]
 //! Trang lịch sử nội bộ — kestrel://history.
 
 use crate::internal_pages::{escape_html, sanitize_href, NAV_SHIM};
 
-pub fn render(
-    records: &[(i64, String, String, Option<String>)],
-    lang: &str,
-    dark: bool,
-) -> String {
+pub fn render(records: &[(i64, String, String, Option<String>)], lang: &str, dark: bool) -> String {
     let vi = lang == "vi";
     let theme_class = if dark { "dark" } else { "light" };
     let t = |en: &str, vn: &str| -> String {
-        if vi { vn.to_string() } else { en.to_string() }
+        if vi {
+            vn.to_string()
+        } else {
+            en.to_string()
+        }
     };
 
     let empty_msg = t("No browsing history yet.", "Chưa có lịch sử duyệt web nào.");
@@ -27,8 +28,9 @@ pub fn render(
   <td class="url"><a href="{href}">{url_disp}</a></td>
   <td class="time">{time}</td>
   <td class="act">
-    <button class="del-row" data-id="{id}" title="Delete">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+    <a class="open-tab" href="{href}" target="_blank" title="{new_tab_tip}">↗</a>
+    <button class="del-row" data-id="{id}" title="{del_tip}">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
     </button>
   </td>
 </tr>"#,
@@ -37,6 +39,8 @@ pub fn render(
             title = escape_html(display_title),
             url_disp = escape_html(url),
             time = escape_html(ts_display),
+            new_tab_tip = escape_html(&t("Open in new tab", "Mở trong tab mới")),
+            del_tip = escape_html(&t("Delete entry", "Xóa mục này")),
             search = escape_html(&format!(
                 "{} {}",
                 display_title.to_lowercase(),
@@ -45,7 +49,11 @@ pub fn render(
         ));
     }
 
-    let empty_row_style = if records.is_empty() { "" } else { "display:none;" };
+    let empty_row_style = if records.is_empty() {
+        ""
+    } else {
+        "display:none;"
+    };
 
     format!(
         r#"<!DOCTYPE html>
@@ -55,62 +63,66 @@ pub fn render(
 <title>Kestrel — {heading}</title>
 <style>
   :root {{
-    --bg: #111318; --fg: #e6e8f0; --muted: #8a8f9e;
-    --card: #171a22; --border: #252936; --border-focus: #4a5068;
+    --bg: #0b0d13; --fg: #f1f5f9; --muted: #94a3b8;
+    --card: #131722; --border: #23293a; --border-focus: #f59e0b;
+    --accent: #f59e0b; --danger: #ef4444;
   }}
   html.light {{
-    --bg: #f4f5f8; --fg: #16181f; --muted: #606575;
-    --card: #ffffff; --border: #dcdfe8; --border-focus: #7a8096;
+    --bg: #f3f5f9; --fg: #0f172a; --muted: #475569;
+    --card: #ffffff; --border: #d8dee9; --border-focus: #d97706;
+    --accent: #d97706; --danger: #dc2626;
   }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   body {{
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
-    background: var(--bg); color: var(--fg); padding: 44px 24px;
+    background: var(--bg); color: var(--fg); padding: 40px 24px 64px;
   }}
-  .container {{ max-width: 900px; margin: 0 auto; }}
+  .container {{ max-width: 940px; margin: 0 auto; }}
   .header {{
     display: flex; justify-content: space-between; align-items: center;
     margin-bottom: 20px; flex-wrap: wrap; gap: 12px;
   }}
   .header-actions {{ display: flex; gap: 8px; align-items: center; }}
-  h1 {{ font-size: 25px; font-weight: 700; letter-spacing: -0.4px; }}
-  .count {{ font-size: 12.5px; color: var(--muted); margin-top: 3px; }}
+  h1 {{ font-size: 26px; font-weight: 800; letter-spacing: -0.5px; }}
+  .count {{ font-size: 12.5px; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }}
   .clear-btn, .back-link {{
-    padding: 7px 14px; border-radius: 8px; font-size: 13px; font-weight: 500;
+    padding: 7px 14px; border-radius: 9px; font-size: 13px; font-weight: 600;
     background: var(--card); color: var(--fg); text-decoration: none;
     border: 1px solid var(--border); cursor: pointer;
   }}
   .clear-btn:hover, .back-link:hover {{ border-color: var(--border-focus); }}
+  .clear-btn.confirming {{ border-color: var(--danger); color: var(--danger); }}
   .filter-input {{
-    width: 100%; padding: 10px 14px; margin-bottom: 14px; border-radius: 10px;
+    width: 100%; padding: 10px 14px; margin-bottom: 14px; border-radius: 11px;
     border: 1px solid var(--border); background: var(--card); color: var(--fg); font-size: 13.5px; outline: none;
   }}
   .filter-input:focus {{ border-color: var(--border-focus); }}
   table {{
     width: 100%; border-collapse: collapse; background: var(--card);
-    border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+    border: 1px solid var(--border); border-radius: 13px; overflow: hidden;
   }}
   th {{
-    text-align: left; padding: 11px 16px; font-size: 11px; font-weight: 600;
-    text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted);
+    text-align: left; padding: 11px 16px; font-size: 11px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.7px; color: var(--muted);
     border-bottom: 1px solid var(--border);
   }}
   td {{ padding: 11px 16px; font-size: 13px; border-bottom: 1px solid var(--border); }}
   tr:last-child td {{ border-bottom: none; }}
-  .title {{ font-weight: 600; max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+  .title {{ font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
   .title-link {{ color: var(--fg); text-decoration: none; }}
-  .title-link:hover {{ text-decoration: underline; }}
-  .url {{ max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+  .title-link:hover {{ color: var(--accent); text-decoration: underline; }}
+  .url {{ max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
   .url a {{ color: var(--muted); text-decoration: none; }}
   .url a:hover {{ color: var(--fg); text-decoration: underline; }}
-  .time {{ color: var(--muted); font-size: 12px; white-space: nowrap; }}
-  .del-row {{
+  .time {{ color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }}
+  .act {{ display: flex; gap: 4px; align-items: center; justify-content: flex-end; }}
+  .open-tab, .del-row {{
     background: transparent; border: 1px solid transparent; color: var(--muted);
-    border-radius: 6px; width: 26px; height: 26px; cursor: pointer;
-    display: flex; align-items: center; justify-content: center;
+    border-radius: 7px; width: 26px; height: 26px; cursor: pointer; text-decoration: none;
+    display: flex; align-items: center; justify-content: center; font-size: 13px;
   }}
-  .del-row:hover {{ border-color: var(--border-focus); color: var(--fg); }}
-  .empty {{ text-align: center; color: var(--muted); padding: 36px; font-size: 13.5px; }}
+  .open-tab:hover, .del-row:hover {{ border-color: var(--border-focus); color: var(--fg); }}
+  .empty {{ text-align: center; color: var(--muted); padding: 38px; font-size: 13.5px; }}
 </style>
 </head>
 <body>
@@ -121,7 +133,7 @@ pub fn render(
         <div class="count"><span id="hist-count-num">{count}</span> {entries_lbl}</div>
       </div>
       <div class="header-actions">
-        <button id="clear-all" class="clear-btn">{clear_lbl}</button>
+        <button id="clear-all" class="clear-btn" data-confirm="{confirm_lbl}">{clear_lbl}</button>
         <a class="back-link" href="kestrel://home">← {home_lbl}</a>
       </div>
     </div>
@@ -153,7 +165,23 @@ pub fn render(
 
       var clearBtn = document.getElementById('clear-all');
       if (clearBtn) {{
+        var armed = false;
+        var origText = clearBtn.textContent;
         clearBtn.addEventListener('click', function () {{
+          if (!armed) {{
+            armed = true;
+            clearBtn.classList.add('confirming');
+            clearBtn.textContent = clearBtn.getAttribute('data-confirm') || 'Click again to confirm';
+            setTimeout(function () {{
+              armed = false;
+              clearBtn.classList.remove('confirming');
+              clearBtn.textContent = origText;
+            }}, 3500);
+            return;
+          }}
+          armed = false;
+          clearBtn.classList.remove('confirming');
+          clearBtn.textContent = origText;
           if (window.__kestrelSend) {{
             window.__kestrelSend({{ action: 'clear-history' }});
           }}
@@ -200,6 +228,7 @@ pub fn render(
         count = records.len(),
         entries_lbl = t("entries", "mục"),
         clear_lbl = t("Clear History", "Xóa lịch sử"),
+        confirm_lbl = escape_html(&t("Click again to confirm", "Nhấn lại để xác nhận xóa")),
         home_lbl = t("Home", "Trang chủ"),
         filter_ph = t("Search history...", "Tìm trong lịch sử..."),
         col_title = t("Title", "Tiêu đề"),

@@ -5,12 +5,6 @@ members = [
 ]
 resolver = "2"
 
-# Pin pkcs1 xuống 0.8.0-rc.4 để tương thích với rsa 0.10.0-rc.18.
-# pkcs1 0.8.0-rc.5 đổi RsaPrivateKey<'a> thành RsaPrivateKey<U>,
-# gây lỗi E0107 khi compile rsa 0.10.0-rc.18.
-[workspace.dependencies]
-pkcs1 = "=0.8.0-rc.4"
-
 [profile.release]
 opt-level = "s"
 lto = true

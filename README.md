@@ -1,14 +1,16 @@
 <div align="center">
 
+<img src="assets/icons/io.github.locshadowvn.Kestrel.svg" width="96" height="96" alt="Kestrel Browser Logo">
+
 # Kestrel Browser
 
-**A lightweight, pure-Rust, zero-telemetry web browser for Linux — built on the Servo 0.6 engine.**
+**A lightweight, pure-Rust, zero-telemetry web browser for Linux — built on the Servo 0.9 engine.**
 
 [![CI Build](https://github.com/LocShadowVN/kestrel-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/LocShadowVN/kestrel-browser/actions/workflows/ci.yml)
 [![Release](https://github.com/LocShadowVN/kestrel-browser/actions/workflows/release.yml/badge.svg)](https://github.com/LocShadowVN/kestrel-browser/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg?style=flat-square)](LICENSE)
 [![Platform: Linux x86_64](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey.svg?style=flat-square)](#system-requirements)
-[![Engine: Servo 0.6](https://img.shields.io/badge/engine-Servo%200.6-orange.svg?style=flat-square)](https://servo.org/)
+[![Engine: Servo 0.9](https://img.shields.io/badge/engine-Servo%200.9-orange.svg?style=flat-square)](https://servo.org/)
 [![Adblock: Brave adblock-rust](https://img.shields.io/badge/shields-adblock--rust-black.svg?style=flat-square)](https://github.com/brave/adblock-rust)
 
 **English** · [**Tiếng Việt**](README-VN.md)
@@ -35,23 +37,25 @@
 
 ### Overview
 
-**Kestrel** is an independent, privacy-first Linux web browser written entirely in **Rust**. It pairs a clean, responsive **GTK4** native interface with the **[Servo 0.6](https://servo.org/)** layout engine (featuring native CSS Grid support and WebRender GPU rendering) and **[Brave's `adblock-rust`](https://github.com/brave/adblock-rust)** filtering engine.
+**Kestrel** is an independent, privacy-first Linux web browser written entirely in **Rust**. It pairs a refined **GTK4** native interface with the **[Servo 0.9](https://servo.org/)** layout engine (featuring native CSS Grid, WebCrypto/SubtleCrypto, HarfRust text shaping, native `prefers-color-scheme`, and WebRender rendering) and **[Brave's `adblock-rust`](https://github.com/brave/adblock-rust)** filtering engine.
 
-Designed for speed, low memory overhead, and strict local privacy, Kestrel runs with zero telemetry, zero background cloud services, and dual-layer ad & tracker blocking.
+Designed for speed, low memory overhead, and strict local privacy, Kestrel runs with zero telemetry, zero background cloud services, 6-slot `/dev/shm` shared-memory frame transport, and dual-layer ad & tracker blocking.
 
 ---
 
 ### Key Features
 
-- **Refined GTK4 Native Chrome**:
-  - Custom monochrome vector SVG icon system with automatic `gdk::Texture` caching and adaptive Dark/Light contrast filtering.
-  - Scrollable pill tab strip supporting middle-click and `Ctrl+W` tab closing, live loading indicators, and window title synchronization.
-  - Instant **Dark / Light theme** switching and **Bilingual UI** (English & Vietnamese).
-  - Smooth 2px page-loading progress bar.
+- **Refined GTK4 Native Chrome (Obsidian Carbon & Alabaster Light)**:
+  - Custom geometric **Kestrel Falcon** brand icon, desktop launcher (`.desktop`), and cached SVG vector icon system with Falcon Amber accents.
+  - Real website **Favicons** streamed natively from Servo 0.9, scrollable pill tab strip with middle-click close, right-click **Tab Context Menu** (Reload, Duplicate, Close Others, Close to Right, Reopen Closed Tab), and live loading indicators.
+  - **Quick Bookmarks Bar** (`Ctrl+Shift+B`), inline App Menu **Zoom Controls**, floating bottom-left **Link Hover Status Pill**, and native HTML `<select>` dropdown popovers.
+  - Instant **Dark / Light theme** switching (synced natively to websites via `prefers-color-scheme`) and full **Bilingual UI** (English & Vietnamese across menus, tooltips, and internal pages).
+  - Smooth 60fps page-loading progress bar and **Find in Page** (`Ctrl+F`) with live match counter.
 - **Unified Composite Omnibox**:
-  - Real-time connection security indicator (`HTTPS` lock, `HTTP` warning, `Kestrel` internal scheme badge).
-  - Integrated **Bookmark Star (`Ctrl+D`)** and **Kestrel Shields Badge** directly inside the address bar.
-  - Smart URL/domain/IPv4/IPv6/localhost normalization and customizable search engine routing (Brave Search, DuckDuckGo, Google, Bing, or custom query URL).
+  - Clickable **Site Security & Page Info Popover** (`HTTPS` emerald lock, `HTTP` warning, `Kestrel` Falcon badge) with one-click Copy URL.
+  - Instant **Autocomplete Suggestions** dropdown querying local Bookmarks and History with keyboard navigation (`Up`/`Down`/`Enter`/`Esc`).
+  - Integrated **Zoom Badge**, **Bookmark Star (`Ctrl+D`)**, and **Kestrel Shields Badge** directly inside the address bar.
+  - Smart URL/domain/IPv4/IPv6/localhost normalization and customizable search engine routing (Brave Search, DuckDuckGo, Google, Bing, or custom `%s` query URL).
 - **Kestrel Shields (Dual-Layer Ad & Tracker Blocking)**:
   - **Layer 1 — Zero-IPC Network Filtering**: Powered by [`adblock-rust`](https://github.com/brave/adblock-rust) with **EasyList**, **EasyPrivacy**, and **Fanboy's Annoyances** running directly inside the Servo runner subprocess.
   - **Layer 2 — Active Cosmetic & DOM Ad Scrubber**: Injects cosmetic CSS rules and actively collapses empty ad placeholders, inline-height ad wrappers, and third-party ad iframes/scripts (Google Ads, DoubleClick, Eclick, Admicro, Taboola, Outbrain, MGID).
@@ -75,15 +79,19 @@ Designed for speed, low memory overhead, and strict local privacy, Kestrel runs 
 | Shortcut | Action |
 |---|---|
 | `Ctrl + T` | Open a new tab and focus the Omnibox |
+| `Ctrl + Shift + T` | Reopen the last closed tab |
 | `Ctrl + W` / `Middle-Click` | Close the current tab |
-| `Ctrl + L` / `Alt + D` | Focus and select the Omnibox address bar |
+| `Ctrl + L` / `Alt + D` / `Ctrl + K` / `F6` | Focus and select the Omnibox address bar |
+| `Ctrl + F` | Open / close Find in Page bar with live match counter |
+| `Ctrl + +` / `Ctrl + -` / `Ctrl + 0` | Zoom in / Zoom out / Reset zoom to 100% |
 | `/` *(on `kestrel://home`)* | Focus the New Tab search bar |
-| `Ctrl + R` / `F5` | Reload the current page (or refresh `kestrel://` internal page) |
+| `Ctrl + R` / `F5` | Reload the current page (or stop while loading) |
 | `Alt + Left` | Navigate back |
 | `Alt + Right` | Navigate forward |
 | `Alt + Home` | Navigate to Homepage |
 | `F11` | Toggle fullscreen mode |
 | `Ctrl + D` | Bookmark or unbookmark the current page |
+| `Ctrl + Shift + B` | Toggle the Quick Bookmarks Bar |
 | `Ctrl + B` | Open Bookmarks (`kestrel://bookmarks`) |
 | `Ctrl + H` | Open Browsing History (`kestrel://history`) |
 | `Ctrl + ,` | Open Settings (`kestrel://settings`) |
@@ -97,7 +105,7 @@ Designed for speed, low memory overhead, and strict local privacy, Kestrel runs 
 
 ### Architecture
 
-Kestrel uses a downstream fork of [`nacho/servo-gtk`](https://github.com/nacho/servo-gtk) maintained at [`LocShadowVN/servo-gtk`](https://github.com/LocShadowVN/servo-gtk). The fork embeds **Servo 0.6** and exposes a `WebViewDelegate::load_web_resource` hook inside the Servo runner subprocess.
+Kestrel uses a dedicated custom-optimized fork of `servo-gtk` maintained at [`LocShadowVN/servo-gtk`](https://github.com/LocShadowVN/servo-gtk). The fork embeds **Servo 0.9.0**, eliminates IPC bottlenecks via 6-slot `/dev/shm` shared-memory frame buffers + latest-frame-only UI draining + batched stdin transport, and exposes `WebViewDelegate::load_web_resource` for zero-IPC ad blocking.
 
 Because the `adblock-rust` engine is deserialized directly inside the runner subprocess from a pre-compiled binary blob (`~/.local/share/kestrel-browser/adblock_net_v3.blob`), every subresource request is inspected via an in-process function call without IPC round-trip latency.
 
@@ -233,7 +241,7 @@ cargo test --workspace
 | **Phase 1** | Core GTK4 browser, tabs, SQLite WAL storage & internal pages | Completed |
 | **Phase 1.5** | Web Compatibility JS/DOM Polyfill Suite (v5) & Servo 0.6 | Completed |
 | **Phase 2** | Dual-layer Adblocking (`adblock-rust` + DOM Scrubber) & Shields UI | Completed |
-| **Phase 3** | Privacy & UX: Session restore, Find in Page (`Ctrl+F`), Page Zoom | Planned |
+| **Phase 3** | Privacy & UX: Session restore, Find in Page (`Ctrl+F`), Page Zoom, Autocomplete, Bookmarks Bar, Real Favicons & Servo 0.9 | Completed |
 | **Phase 4** | Rich Media: MSE video streaming, WebCodecs, WebRTC | Upstream Servo |
 | **Phase 5** | Packaging: Automated `.deb` release, Flatpak, Arch AUR | `.deb` Done / Flatpak Planned |
 

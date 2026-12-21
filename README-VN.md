@@ -1,14 +1,16 @@
 <div align="center">
 
+<img src="assets/icons/io.github.locshadowvn.Kestrel.svg" width="96" height="96" alt="Kestrel Browser Logo">
+
 # Kestrel Browser
 
-**Trình duyệt web nhẹ, thuần Rust, không thu thập dữ liệu dành cho Linux — xây dựng trên nhân Servo 0.6.**
+**Trình duyệt web nhẹ, thuần Rust, không thu thập dữ liệu dành cho Linux — xây dựng trên nhân Servo 0.9.**
 
 [![CI Build](https://github.com/LocShadowVN/kestrel-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/LocShadowVN/kestrel-browser/actions/workflows/ci.yml)
 [![Release](https://github.com/LocShadowVN/kestrel-browser/actions/workflows/release.yml/badge.svg)](https://github.com/LocShadowVN/kestrel-browser/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg?style=flat-square)](LICENSE)
 [![Platform: Linux x86_64](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey.svg?style=flat-square)](#yêu-cầu-hệ-thống)
-[![Engine: Servo 0.6](https://img.shields.io/badge/engine-Servo%200.6-orange.svg?style=flat-square)](https://servo.org/)
+[![Engine: Servo 0.9](https://img.shields.io/badge/engine-Servo%200.9-orange.svg?style=flat-square)](https://servo.org/)
 [![Adblock: Brave adblock-rust](https://img.shields.io/badge/shields-adblock--rust-black.svg?style=flat-square)](https://github.com/brave/adblock-rust)
 
 [**English**](README.md) · **Tiếng Việt**
@@ -35,23 +37,25 @@
 
 ### Tổng quan
 
-**Kestrel** là trình duyệt web độc lập, nhẹ, thuần **Rust** và không thu thập dữ liệu (zero-telemetry) dành cho Linux. Kestrel kết hợp giao diện **GTK4** tối giản, phản hồi tức thì với nhân trình duyệt thế hệ mới **[Servo 0.6](https://servo.org/)** (hỗ trợ sẵn CSS Grid, tăng tốc phần cứng WebRender GPU) và bộ máy chặn quảng cáo **[`adblock-rust`](https://github.com/brave/adblock-rust)** của Brave.
+**Kestrel** là trình duyệt web độc lập, nhẹ, thuần **Rust** và không thu thập dữ liệu (zero-telemetry) dành cho Linux. Kestrel kết hợp giao diện **GTK4** tinh tế, phản hồi tức thì với nhân trình duyệt thế hệ mới **[Servo 0.9](https://servo.org/)** (hỗ trợ sẵn CSS Grid, WebCrypto/SubtleCrypto, HarfRust, `prefers-color-scheme` bản địa và WebRender) cùng bộ máy chặn quảng cáo **[`adblock-rust`](https://github.com/brave/adblock-rust)** của Brave.
 
-Được thiết kế hướng tới tốc độ, mức tiêu thụ RAM thấp và quyền riêng tư cục bộ tuyệt đối, Kestrel hoạt động hoàn toàn không có dịch vụ đám mây chạy ngầm và tích hợp sẵn hệ thống chặn quảng cáo & trình theo dõi 2 tầng.
+Được thiết kế hướng tới tốc độ, mức tiêu thụ RAM thấp và quyền riêng tư cục bộ tuyệt đối, Kestrel truyền khung hình qua bộ nhớ chia sẻ 6-slot `/dev/shm` không nghẽn IPC và tích hợp sẵn hệ thống chặn quảng cáo & trình theo dõi 2 tầng.
 
 ---
 
 ### Tính năng nổi bật
 
-- **Giao diện GTK4 Tối giản & Tinh tế**:
-  - Hệ thống biểu tượng vector SVG đơn sắc có bộ nhớ đệm `gdk::Texture` giúp render mượt mà, tự động điều chỉnh độ tương phản sắc nét ở cả **Chế độ Tối (Dark Mode)** và **Chế độ Sáng (Light Mode)**.
-  - Thanh tab cuộn ngang mượt mà, hỗ trợ đóng tab bằng **chuột giữa (Middle-click)** hoặc `Ctrl+W`, đồng bộ tiêu đề cửa sổ theo thời gian thực.
-  - Hỗ trợ song ngữ **Tiếng Anh & Tiếng Việt** chuyển đổi trực tiếp không cần khởi động lại.
-  - Thanh tiến trình tải trang (Progress Bar 2px) mượt mà.
+- **Giao diện GTK4 Cao cấp (Obsidian Carbon & Alabaster Light)**:
+  - Biểu tượng thương hiệu **Kestrel Falcon** dạng vector SVG, tích hợp launcher `.desktop` chuẩn Linux và hệ thống icon SVG có bộ nhớ đệm Texture với điểm nhấn Falcon Amber.
+  - Hiển thị **Favicon thực của website** trực tiếp từ Servo 0.9, thanh tab cuộn ngang mượt mà hỗ trợ chuột giữa, **Menu chuột phải trên Tab** (Tải lại, Nhân đôi, Đóng tab khác, Đóng bên phải, Mở lại tab đã đóng).
+  - **Thanh dấu trang nhanh** (`Ctrl+Shift+B`), cụm **Thu phóng trực tiếp** trong App Menu, thanh xem trước URL khi rê chuột (**Status Pill**), và menu thả xuống `<select>` bản địa của GTK4.
+  - Chuyển đổi tức thì **Dark / Light Mode** (tự động đồng bộ `prefers-color-scheme` với mọi website) và **Song ngữ Anh / Việt toàn diện** trên mọi menu, tooltip và trang nội bộ.
+  - Thanh tiến trình tải trang 60fps mượt mà và **Tìm kiếm trong trang (`Ctrl+F`)** có bộ đếm kết quả trực tiếp.
 - **Thanh địa chỉ Omnibox hợp nhất**:
-  - Biểu tượng trạng thái bảo mật trực quan (Khóa `HTTPS`, cảnh báo `HTTP`, huy hiệu trang nội bộ `Kestrel`).
-  - Tích hợp **Nút ngôi sao Bookmark (`Ctrl+D`)** và **Khiên chắn Kestrel Shields** ngay bên trong thanh địa chỉ.
-  - Tự động phân giải tên miền, `localhost`, IPv4/IPv6 và định tuyến tìm kiếm thông minh (Brave Search, DuckDuckGo, Google, Bing hoặc URL tùy chỉnh).
+  - Nút trạng thái bảo mật có thể nhấn mở **Popover thông tin bảo mật & sao chép URL** (`HTTPS`, cảnh báo `HTTP`, trang nội bộ `Kestrel`).
+  - **Tự động gợi ý (Autocomplete)** tức thì từ Dấu trang và Lịch sử cục bộ, hỗ trợ di chuyển bằng phím mũi tên.
+  - Tích hợp huy hiệu **Thu phóng**, **Ngôi sao Bookmark (`Ctrl+D`)** và **Khiên chắn Kestrel Shields** ngay bên trong thanh địa chỉ.
+  - Tự động phân giải tên miền, `localhost`, IPv4/IPv6 và định tuyến tìm kiếm thông minh (Brave Search, DuckDuckGo, Google, Bing hoặc URL tùy chỉnh `%s`).
 - **Kestrel Shields (Chặn quảng cáo & Tracker 2 tầng)**:
   - **Tầng 1 — Chặn tầng mạng không độ trễ IPC**: Tích hợp [`adblock-rust`](https://github.com/brave/adblock-rust) cùng **EasyList + EasyPrivacy + Fanboy's Annoyances** ngay trong tiến trình con Servo.
   - **Tầng 2 — Quét & Ẩn khung quảng cáo DOM/Cosmetic chủ động**: Tự động loại bỏ các thẻ `<script>`/`<iframe>` quảng cáo và thu gọn các khung chứa quảng cáo rỗng trên các trang báo điện tử (VnExpress/Eclick, Dân Trí/Admicro, Google Ads, Taboola, MGID...).
@@ -75,15 +79,19 @@
 | Phím tắt | Chức năng |
 |---|---|
 | `Ctrl + T` | Mở tab mới và chọn nhanh thanh địa chỉ |
+| `Ctrl + Shift + T` | Mở lại tab vừa đóng gần nhất |
 | `Ctrl + W` / `Chuột giữa` | Đóng tab hiện tại |
-| `Ctrl + L` / `Alt + D` | Chọn nhanh thanh địa chỉ Omnibox |
+| `Ctrl + L` / `Alt + D` / `Ctrl + K` / `F6` | Chọn nhanh thanh địa chỉ Omnibox |
+| `Ctrl + F` | Bật / tắt thanh Tìm trong trang kèm bộ đếm kết quả |
+| `Ctrl + +` / `Ctrl + -` / `Ctrl + 0` | Phóng to / Thu nhỏ / Đặt lại 100% |
 | `/` *(trên `kestrel://home`)* | Nhảy nhanh vào ô tìm kiếm trang chủ |
-| `Ctrl + R` / `F5` | Tải lại trang (hoặc làm mới dữ liệu trang `kestrel://`) |
+| `Ctrl + R` / `F5` | Tải lại trang (hoặc dừng khi đang tải) |
 | `Alt + Left` | Quay lại trang trước (Back) |
 | `Alt + Right` | Tiến tới trang sau (Forward) |
 | `Alt + Home` | Về trang chủ (Homepage) |
 | `F11` | Bật / tắt chế độ toàn màn hình (Fullscreen) |
 | `Ctrl + D` | Lưu hoặc bỏ lưu dấu trang (Bookmark) cho trang hiện tại |
+| `Ctrl + Shift + B` | Ẩn / hiện Thanh dấu trang nhanh |
 | `Ctrl + B` | Mở trang Quản lý Bookmark (`kestrel://bookmarks`) |
 | `Ctrl + H` | Mở trang Lịch sử duyệt web (`kestrel://history`) |
 | `Ctrl + ,` | Mở trang Cài đặt (`kestrel://settings`) |
@@ -97,7 +105,7 @@
 
 ### Kiến trúc hệ thống
 
-Kestrel sử dụng bản fork của [`nacho/servo-gtk`](https://github.com/nacho/servo-gtk) được duy trì tại [`LocShadowVN/servo-gtk`](https://github.com/LocShadowVN/servo-gtk). Bản fork tích hợp nhân **Servo 0.6** và mở rộng hook `WebViewDelegate::load_web_resource` bên trong tiến trình con Servo runner.
+Kestrel sử dụng nhánh `servo-gtk` tối ưu riêng tại [`LocShadowVN/servo-gtk`](https://github.com/LocShadowVN/servo-gtk) (tách riêng để giải quyết triệt để nút thắt cổ chai IPC). Bản fork tích hợp **Servo 0.9.0**, sử dụng bộ đệm chia sẻ 6-slot `/dev/shm`, gộp lệnh stdin, xả khung hình mới nhất không trễ và chặn quảng cáo trong tiến trình qua `WebViewDelegate::load_web_resource`.
 
 Nhờ nạp trực tiếp `adblock_net_v3.blob` vào tiến trình con Servo runner và kết hợp tầng quét DOM trong `UserContentManager`, mỗi request tài nguyên phụ đều được kiểm tra bằng lời gọi hàm trực tiếp trong bộ nhớ mà không tốn chi phí truyền thông liên tiến trình (IPC).
 
@@ -233,7 +241,7 @@ cargo test --workspace
 | **Phase 1** | Trình duyệt GTK4 cơ bản, tab, SQLite WAL & các trang `kestrel://` | Hoàn thành |
 | **Phase 1.5** | Tầng tương thích Web (JS/DOM Polyfills v5) & nâng cấp Servo 0.6 | Hoàn thành |
 | **Phase 2** | Chặn quảng cáo 2 tầng (`adblock-rust` + DOM Scrubber) & Kestrel Shields | Hoàn thành |
-| **Phase 3** | Khôi phục phiên (Session restore), Tìm trong trang (`Ctrl+F`), Phóng to/Thu nhỏ | Kế hoạch |
+| **Phase 3** | Khôi phục phiên, Tìm trong trang (`Ctrl+F`), Thu phóng, Autocomplete, Thanh dấu trang, Favicon thực & Servo 0.9 | Hoàn thành |
 | **Phase 4** | Đa phương tiện: Video MSE, WebCodecs, WebRTC | Đợi Servo upstream |
 | **Phase 5** | Đóng gói: `.deb` tự động, Flatpak, Arch AUR | Đã có `.deb` |
 

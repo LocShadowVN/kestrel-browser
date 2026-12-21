@@ -1,10 +1,12 @@
 // src-servo/src/chrome/tabbar.rs
-//! TabBar — Quản lý các tab bằng `tab_id: u64` duy nhất, nút `+` nằm sát bên cạnh tab như Brave/Chrome,
-//! tích hợp cuộn ngang mượt mà khi lăn bánh xe chuột dọc trên thanh tab.
+#![forbid(unsafe_code)]
+//! TabBar — Quản lý các tab bằng `tab_id: u64` duy nhất, nút `+` nằm sát bên cạnh tab,
+//! tích hợp cuộn ngang mượt mà, favicon thực từ trang web và context menu chuột phải.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
@@ -13,7 +15,9 @@ use gtk4::{
 };
 
 use crate::chrome::icons;
-use crate::chrome::tab_widget::TabWidget;
+use crate::chrome::tab_widget::{TabContextAction, TabWidget};
+
+type ContextCallback = Rc<dyn Fn(TabContextAction)>;
 
 struct TabMeta {
     tab_id: u64,
@@ -24,10 +28,13 @@ struct TabMeta {
 pub struct TabBar {
     strip: GtkBox,
     tabs_area: GtkBox,
+    scroll: ScrolledWindow,
     notebook: Notebook,
     tabs: Rc<RefCell<Vec<Rc<TabMeta>>>>,
     next_id: Cell<u64>,
     new_tab_button: Button,
+    vi: Cell<bool>,
+    context_cb: Rc<RefCell<Option<ContextCallback>>>,
 }
 
 impl TabBar {
@@ -47,7 +54,6 @@ impl TabBar {
         new_tab_button.add_css_class("kestrel-new-tab-button");
         new_tab_button.set_vexpand(false);
 
-        // Đặt nút `+` ngay trong vùng tab ở phía bên trái (đi liền ngay sau các tab)
         tabs_area.append(&new_tab_button);
 
         let scroll = ScrolledWindow::builder()
@@ -59,7 +65,6 @@ impl TabBar {
         scroll.add_css_class("kestrel-tabs-scroll");
         scroll.set_child(Some(&tabs_area));
 
-        // Hỗ trợ lăn bánh xe chuột dọc để trượt ngang thanh Tab như Brave/Chrome
         let scroll_ctrl = EventControllerScroll::new(EventControllerScrollFlags::BOTH_AXES);
         {
             let scroll_c = scroll.clone();
@@ -90,11 +95,30 @@ impl TabBar {
         Self {
             strip,
             tabs_area,
+            scroll,
             notebook,
             tabs: Rc::new(RefCell::new(Vec::new())),
             next_id: Cell::new(1),
             new_tab_button,
+            vi: Cell::new(false),
+            context_cb: Rc::new(RefCell::new(None)),
         }
+    }
+
+    pub fn set_language(&self, vi: bool) {
+        self.vi.set(vi);
+        self.new_tab_button.set_tooltip_text(Some(if vi {
+            "Mở tab mới (Ctrl+T)"
+        } else {
+            "New Tab (Ctrl+T)"
+        }));
+        for meta in self.tabs.borrow().iter() {
+            meta.widget.set_language(vi);
+        }
+    }
+
+    pub fn on_tab_context_action<F: Fn(TabContextAction) + 'static>(&self, cb: F) {
+        *self.context_cb.borrow_mut() = Some(Rc::new(cb));
     }
 
     pub fn add_tab<W, FC>(&self, content: &W, title: &str, on_close: FC) -> u64
@@ -110,8 +134,11 @@ impl TabBar {
         let tab = {
             let notebook_c = self.notebook.clone();
             let content_c = content_widget.clone();
+            let ctx_cb_c = self.context_cb.clone();
             TabWidget::new(
+                tab_id,
                 title,
+                self.vi.get(),
                 move || {
                     if let Some(pn) = notebook_c.page_num(&content_c) {
                         notebook_c.set_current_page(Some(pn));
@@ -120,11 +147,15 @@ impl TabBar {
                 move || {
                     on_close(tab_id);
                 },
+                move |action| {
+                    if let Some(cb) = ctx_cb_c.borrow().as_ref() {
+                        cb(action);
+                    }
+                },
             )
         };
 
         self.tabs_area.append(tab.widget());
-        // Giữ nút `+` luôn nằm ngay sát sau tab cuối cùng ở bên trái
         self.tabs_area
             .reorder_child_after(&self.new_tab_button, Some(tab.widget()));
 
@@ -137,6 +168,15 @@ impl TabBar {
         let page_num = self.notebook.append_page(&content_widget, None::<&Widget>);
         self.notebook.set_current_page(Some(page_num));
         self.update_active_classes();
+
+        // Scroll tab strip smoothly to reveal the newly opened tab on the right
+        let scroll_c = self.scroll.clone();
+        glib::idle_add_local_once(move || {
+            let hadj = scroll_c.hadjustment();
+            let upper = (hadj.upper() - hadj.page_size()).max(hadj.lower());
+            hadj.set_value(upper);
+        });
+
         tab_id
     }
 
@@ -159,15 +199,32 @@ impl TabBar {
         }
     }
 
+    pub fn tab_ids_in_order(&self) -> Vec<u64> {
+        self.tabs.borrow().iter().map(|t| t.tab_id).collect()
+    }
+
     pub fn set_tab_title(&self, tab_id: u64, title: &str) {
         if let Some(meta) = self.tabs.borrow().iter().find(|t| t.tab_id == tab_id) {
             meta.widget.set_title(title);
         }
     }
 
+    #[allow(dead_code)]
     pub fn set_tab_favicon(&self, tab_id: u64, icon_name: &str) {
         if let Some(meta) = self.tabs.borrow().iter().find(|t| t.tab_id == tab_id) {
             meta.widget.set_favicon(icon_name);
+        }
+    }
+
+    pub fn set_tab_favicon_texture(&self, tab_id: u64, texture: &gdk::MemoryTexture) {
+        if let Some(meta) = self.tabs.borrow().iter().find(|t| t.tab_id == tab_id) {
+            meta.widget.set_favicon_texture(texture);
+        }
+    }
+
+    pub fn clear_tab_favicon_texture(&self, tab_id: u64, is_internal: bool) {
+        if let Some(meta) = self.tabs.borrow().iter().find(|t| t.tab_id == tab_id) {
+            meta.widget.clear_favicon_texture(is_internal);
         }
     }
 

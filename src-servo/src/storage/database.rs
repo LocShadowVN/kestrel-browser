@@ -147,9 +147,8 @@ impl Database {
 
     pub fn fetch_history(&self, limit: usize) -> rusqlite::Result<Vec<HistoryRecord>> {
         let conn = self.lock_conn();
-        let mut stmt = conn.prepare(
-            "SELECT id, url, title, timestamp FROM history ORDER BY id DESC LIMIT ?1",
-        )?;
+        let mut stmt = conn
+            .prepare("SELECT id, url, title, timestamp FROM history ORDER BY id DESC LIMIT ?1")?;
         let rows = stmt.query_map(params![limit as i64], |r| {
             Ok(HistoryRecord {
                 id: Some(r.get(0)?),
@@ -202,19 +201,92 @@ impl Database {
     }
 
     pub fn is_bookmarked(&self, url: &str) -> bool {
+        let trimmed = url.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let alt = toggle_trailing_slash(trimmed);
         let conn = self.lock_conn();
         conn.query_row(
-            "SELECT 1 FROM bookmarks WHERE url = ?1 LIMIT 1",
-            params![url.trim()],
+            "SELECT 1 FROM bookmarks WHERE url = ?1 OR url = ?2 LIMIT 1",
+            params![trimmed, alt],
             |_| Ok(()),
         )
         .is_ok()
     }
 
     pub fn remove_bookmark_by_url(&self, url: &str) -> rusqlite::Result<()> {
+        let trimmed = url.trim();
+        let alt = toggle_trailing_slash(trimmed);
         let conn = self.lock_conn();
-        conn.execute("DELETE FROM bookmarks WHERE url = ?1", params![url.trim()])?;
+        conn.execute(
+            "DELETE FROM bookmarks WHERE url = ?1 OR url = ?2",
+            params![trimmed, alt],
+        )?;
         Ok(())
+    }
+
+    /// Tìm kiếm gợi ý Omnibox nhanh (ưu tiên Bookmarks trước, sau đó History gần nhất, không trùng URL).
+    /// Trả về `(url, title, is_bookmark)`.
+    pub fn search_suggestions(&self, query: &str, limit: usize) -> Vec<(String, String, bool)> {
+        let q = query.trim();
+        if q.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let escaped = q
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pattern = format!("%{}%", escaped);
+        let conn = self.lock_conn();
+
+        let mut results: Vec<(String, String, bool)> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT url, title FROM bookmarks \
+             WHERE url LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\' \
+             ORDER BY id DESC LIMIT ?2",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![pattern, limit as i64], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            }) {
+                for (url, title) in rows.flatten() {
+                    let key = url.trim_end_matches('/').to_ascii_lowercase();
+                    if seen.insert(key) {
+                        results.push((url, title, true));
+                        if results.len() >= limit {
+                            return results;
+                        }
+                    }
+                }
+            }
+        }
+
+        let remaining = limit.saturating_sub(results.len());
+        if remaining > 0 {
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT url, title FROM history \
+                 WHERE url LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\' \
+                 ORDER BY id DESC LIMIT ?2",
+            ) {
+                if let Ok(rows) = stmt.query_map(params![pattern, (remaining * 3) as i64], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                }) {
+                    for (url, title) in rows.flatten() {
+                        let key = url.trim_end_matches('/').to_ascii_lowercase();
+                        if seen.insert(key) {
+                            results.push((url, title, false));
+                            if results.len() >= limit {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        results
     }
 
     pub fn fetch_bookmarks(&self) -> rusqlite::Result<Vec<BookmarkRecord>> {
@@ -291,12 +363,18 @@ impl Database {
         Ok(())
     }
 
+    /// Xóa danh sách các tab đã lưu từ phiên trước.
+    pub fn clear_session_tabs(&self) -> rusqlite::Result<()> {
+        let conn = self.lock_conn();
+        conn.execute("DELETE FROM session_tabs", [])?;
+        Ok(())
+    }
+
     /// Đọc danh sách các tab đã lưu từ phiên trước.
     pub fn load_session_tabs(&self) -> rusqlite::Result<Vec<(String, String, bool)>> {
         let conn = self.lock_conn();
-        let mut stmt = conn.prepare(
-            "SELECT url, title, is_active FROM session_tabs ORDER BY position ASC",
-        )?;
+        let mut stmt =
+            conn.prepare("SELECT url, title, is_active FROM session_tabs ORDER BY position ASC")?;
         let rows = stmt.query_map([], |r| {
             let url: String = r.get(0)?;
             let title: String = r.get(1)?;
@@ -308,6 +386,14 @@ impl Database {
             out.push(row?);
         }
         Ok(out)
+    }
+}
+
+fn toggle_trailing_slash(url: &str) -> String {
+    if let Some(stripped) = url.strip_suffix('/') {
+        stripped.to_string()
+    } else {
+        format!("{url}/")
     }
 }
 
@@ -370,5 +456,32 @@ mod tests {
         db.save_session_tabs(&tabs).unwrap();
         let loaded = db.load_session_tabs().unwrap();
         assert_eq!(loaded, tabs);
+        db.clear_session_tabs().unwrap();
+        assert!(db.load_session_tabs().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_bookmark_trailing_slash_matching() {
+        let db = temp_db();
+        db.insert_bookmark("https://github.com/", "GitHub").unwrap();
+        assert!(db.is_bookmarked("https://github.com"));
+        assert!(db.is_bookmarked("https://github.com/"));
+        db.remove_bookmark_by_url("https://github.com").unwrap();
+        assert!(!db.is_bookmarked("https://github.com/"));
+    }
+
+    #[test]
+    fn test_search_suggestions_bookmarks_first_and_deduped() {
+        let db = temp_db();
+        db.insert_bookmark("https://servo.org", "Servo Engine")
+            .unwrap();
+        db.insert_history("https://servo.org/", "Servo Web Engine")
+            .unwrap();
+        db.insert_history("https://doc.rust-lang.org", "Rust Docs")
+            .unwrap();
+        let hits = db.search_suggestions("servo", 5);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].0, "https://servo.org");
+        assert!(hits[0].2);
     }
 }

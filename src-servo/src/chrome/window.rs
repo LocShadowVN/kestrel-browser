@@ -1,10 +1,9 @@
 // src-servo/src/chrome/window.rs
-//! MainWindow — layout: tab strip → toolbar → content.
-//! - Tích hợp ngăn xếp lịch sử điều hướng trên từng Tab (`nav_history` & `nav_index`),
-//!   giúp nút Back (`←`) và Forward (`→`) hoạt động mượt mà giữa các trang nội bộ `kestrel://`
-//!   và trang web `http/https`, đồng thời cập nhật trạng thái sáng/mờ (`set_nav_state`) trên Toolbar.
-//! - Hỗ trợ đầy đủ: Find in Page (`Ctrl+F`), Page Zoom (`Ctrl +/-/0`),
-//!   Reopen Closed Tab (`Ctrl+Shift+T`), Session Restore, và `Ctrl+Click` / Middle-Click mở link tab mới.
+#![forbid(unsafe_code)]
+//! MainWindow — layout: tab strip → toolbar (with Bookmarks Bar & Find Bar) → overlay(content + status pill).
+//! Kiến trúc `Rc<BrowserCtx>` gọn gàng, loại bỏ hoàn toàn nguy cơ `RefCell` double-borrow
+//! và đồng bộ tức thì Favicon thực, Dark/Light `prefers-color-scheme`, Autocomplete,
+//! Tab Context Menu, Session Restore, Find in Page, Page Zoom, và Fullscreen HTML5.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -13,108 +12,22 @@ use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Application, ApplicationWindow, Box as GtkBox, EventControllerKey, Orientation,
-    PropagationPhase,
+    Align, Application, ApplicationWindow, Box as GtkBox, EventControllerKey, Label, Orientation,
+    Overlay, PropagationPhase,
 };
 
 use servo_gtk::user_content::{UserContentManager, UserScript};
 use servo_gtk::{LoadEvent, WebView};
 
+use crate::chrome::tab_widget::TabContextAction;
 use crate::chrome::tabbar::TabBar;
 use crate::chrome::toolbar::Toolbar;
 use crate::engine::navigation;
-use crate::internal_pages::{self, escape_html, Page, NAV_SHIM};
+use crate::internal_pages::{self, Page};
 use crate::storage::database::Database;
 use crate::util::config::Config;
 
 const MAX_CLOSED_TABS: usize = 25;
-
-fn render_about_html(lang: &str, dark: bool) -> String {
-    let theme_class = if dark { "dark" } else { "light" };
-    let vi = lang == "vi";
-    let safe_lang = if vi { "vi" } else { "en" };
-    let home_lbl = if vi { "Trang chủ" } else { "Home" };
-    let settings_lbl = if vi { "Cài đặt" } else { "Settings" };
-
-    format!(
-        r#"<!DOCTYPE html>
-<html lang="{lang}" class="{theme_class}">
-<head><meta charset="utf-8"><title>About Kestrel</title>
-<style>
-  :root {{
-    --bg:#0e1015; --fg:#e6e8f0; --muted:#8a8f9e;
-    --card:#161922; --border:#252936; --border-hover:#4a5068;
-  }}
-  html.light {{
-    --bg:#f4f5f8; --fg:#16181f; --muted:#606575;
-    --card:#ffffff; --border:#dcdfe8; --border-hover:#7a8096;
-  }}
-  * {{ box-sizing:border-box; margin:0; padding:0; }}
-  body {{
-    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;
-    background:var(--bg); color:var(--fg); padding:52px 24px;
-    max-width:660px; margin:0 auto; line-height:1.65;
-  }}
-  .card {{
-    background:var(--card); border:1px solid var(--border);
-    border-radius:14px; padding:32px;
-  }}
-  .top-row {{
-    display:flex; justify-content:space-between; align-items:flex-start;
-    margin-bottom:12px; gap:12px;
-  }}
-  .brand {{ display:flex; align-items:center; gap:10px; }}
-  h1 {{ font-size:28px; font-weight:700; letter-spacing:-0.7px; }}
-  p {{ margin:12px 0; font-size:14px; }}
-  a {{ color:var(--fg); text-decoration:underline; }}
-  hr {{ border:none; border-top:1px solid var(--border); margin:22px 0; }}
-  .badge {{
-    display:inline-block; background:var(--bg); border:1px solid var(--border);
-    color:var(--muted); padding:3px 10px; border-radius:8px; font-size:12px; font-weight:500;
-  }}
-  .nav-links {{ display:flex; gap:8px; margin-top:20px; }}
-  .btn-link {{
-    text-decoration:none; font-size:13px; color:var(--fg);
-    background:var(--bg); border:1px solid var(--border);
-    padding:7px 14px; border-radius:8px; font-weight:500;
-  }}
-  .btn-link:hover {{ border-color:var(--border-hover); }}
-</style></head>
-<body>
-  <div class="card">
-    <div class="top-row">
-      <div class="brand">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <polygon points="12 2 19 21 12 17 5 21 12 2"/>
-        </svg>
-        <h1>Kestrel Browser</h1>
-      </div>
-      <span class="badge">v1.0.0-alpha · Servo 0.7</span>
-    </div>
-    <p>A lightweight, pure-Rust, zero-telemetry web browser for Linux,
-       built on the <a href="https://servo.org">Servo engine</a> with native GTK4 UI, shared-memory frame rendering, and network-level ad blocking via <code>adblock-rust</code>.</p>
-    <p><strong>License:</strong> GNU General Public License v3.0</p>
-    <p><strong>Repository:</strong>
-       <a href="https://github.com/LocShadowVN/kestrel-browser">github.com/LocShadowVN/kestrel-browser</a></p>
-    <hr>
-    <h2 style="font-size:17px;margin-bottom:8px;">Tiếng Việt</h2>
-    <p>Trình duyệt web nhẹ, thuần Rust, không thu thập dữ liệu (zero-telemetry) dành cho Linux,
-       xây dựng trên nhân <a href="https://servo.org">Servo 0.7</a> cùng bộ chặn quảng cáo Kestrel Shields.</p>
-    <p><strong>Giấy phép:</strong> GNU General Public License v3.0</p>
-    <div class="nav-links">
-      <a class="btn-link" href="kestrel://home">← {home_lbl}</a>
-      <a class="btn-link" href="kestrel://settings">{settings_lbl}</a>
-    </div>
-  </div>
-  <script>{shim}</script>
-</body></html>"#,
-        lang = escape_html(safe_lang),
-        theme_class = theme_class,
-        home_lbl = home_lbl,
-        settings_lbl = settings_lbl,
-        shim = NAV_SHIM,
-    )
-}
 
 /// Giải mã JSON an toàn kể cả khi chuỗi bị bọc 2 lớp (`"\"{\\\"action\\\":...}\""`).
 fn parse_ipc_json(body: &str) -> Option<serde_json::Value> {
@@ -126,6 +39,7 @@ fn parse_ipc_json(body: &str) -> Option<serde_json::Value> {
     }
 }
 
+#[derive(Clone)]
 struct TabEntry {
     tab_id: u64,
     webview: WebView,
@@ -137,6 +51,7 @@ struct TabEntry {
     zoom_percent: Rc<Cell<u32>>,
     nav_history: Rc<RefCell<Vec<String>>>,
     nav_index: Rc<Cell<usize>>,
+    traversing_history: Rc<Cell<bool>>,
     #[allow(dead_code)]
     ucm: UserContentManager,
 }
@@ -159,7 +74,10 @@ impl TabEntry {
         let mut hist = self.nav_history.borrow_mut();
         let idx = self.nav_index.get();
         if let Some(current) = hist.get(idx) {
-            if current == clean {
+            if current.trim_end_matches('/') == clean.trim_end_matches('/') {
+                if current != clean {
+                    hist[idx] = clean.to_string();
+                }
                 return;
             }
         }
@@ -169,6 +87,1045 @@ impl TabEntry {
         hist.push(clean.to_string());
         self.nav_index.set(hist.len() - 1);
     }
+
+    fn update_current_history_entry(&self, url: &str) {
+        let clean = url.trim();
+        if clean.is_empty() || clean.starts_with("data:") {
+            return;
+        }
+        let mut hist = self.nav_history.borrow_mut();
+        let idx = self.nav_index.get();
+        if let Some(slot) = hist.get_mut(idx) {
+            *slot = clean.to_string();
+        }
+    }
+}
+
+struct BrowserCtx {
+    window: ApplicationWindow,
+    tabs: RefCell<Vec<TabEntry>>,
+    closed_tabs: RefCell<Vec<String>>,
+    active_tab_id: Cell<u64>,
+    total_blocked: Cell<u64>,
+    tabbar: Rc<TabBar>,
+    toolbar: Rc<Toolbar>,
+    status_pill: Label,
+    db: Rc<Database>,
+    config: Rc<Config>,
+}
+
+impl BrowserCtx {
+    fn find_tab(&self, tab_id: u64) -> Option<TabEntry> {
+        self.tabs
+            .borrow()
+            .iter()
+            .find(|t| t.tab_id == tab_id)
+            .cloned()
+    }
+
+    fn active_tab(&self) -> Option<TabEntry> {
+        self.find_tab(self.active_tab_id.get())
+    }
+
+    fn set_status_text(&self, text: &str) {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            self.status_pill.set_visible(false);
+            self.status_pill.set_text("");
+        } else {
+            self.status_pill.set_text(trimmed);
+            self.status_pill.set_visible(true);
+        }
+    }
+
+    fn set_window_chrome_fullscreen(&self, html_fullscreen: bool) {
+        self.tabbar.strip_widget().set_visible(!html_fullscreen);
+        self.toolbar.widget().set_visible(!html_fullscreen);
+        if html_fullscreen {
+            self.window.fullscreen();
+        } else {
+            self.window.unfullscreen();
+        }
+    }
+
+    fn toggle_window_fullscreen(&self) {
+        if self.window.is_fullscreen() {
+            self.tabbar.strip_widget().set_visible(true);
+            self.toolbar.widget().set_visible(true);
+            self.window.unfullscreen();
+        } else {
+            self.window.fullscreen();
+        }
+    }
+
+    fn apply_theme_everywhere(&self, dark: bool) {
+        apply_window_theme(&self.window, dark);
+        let dark_js = if dark { "true" } else { "false" };
+        let html_cls = if dark { "dark" } else { "light" };
+        let tabs_snapshot: Vec<TabEntry> = self.tabs.borrow().clone();
+        for tab in tabs_snapshot {
+            tab.webview.set_dark_theme(dark);
+            let cur = tab.logical_url.borrow().clone();
+            if internal_pages::is_internal(&cur) {
+                let js = format!(
+                    "window.__kestrelDarkTheme = {dark_js}; document.documentElement.className = '{html_cls}';"
+                );
+                tab.webview.evaluate_javascript(&js);
+            } else {
+                let js = format!("window.__kestrelDarkTheme = {dark_js};");
+                tab.webview.evaluate_javascript(&js);
+            }
+        }
+    }
+
+    fn apply_language_everywhere(&self, lang: &str) {
+        let vi = lang == "vi";
+        self.toolbar.set_language(vi);
+        self.tabbar.set_language(vi);
+        self.refresh_bookmarks_ui();
+    }
+
+    fn sync_adblock_to_all_tabs(&self, level: u8) {
+        let maybe_blob = crate::adblock_rules::try_get_blob_with_actual_level(level);
+        let js_sync = format!("window.__kestrelShieldsLevel = {};", level);
+        let tabs_snapshot: Vec<TabEntry> = self.tabs.borrow().clone();
+        for tab in tabs_snapshot {
+            tab.webview.evaluate_javascript(&js_sync);
+            let cur = tab.logical_url.borrow().clone();
+            if !internal_pages::is_internal(&cur) {
+                tab.webview.set_adblock_level(level as i32);
+                if level > 0 {
+                    if let Some((blob, actual_level)) = maybe_blob {
+                        if !blob.is_empty() && tab.blob_synced_level.get() != actual_level {
+                            tab.webview.set_adblock_blob(blob.to_vec());
+                            tab.blob_synced_level.set(actual_level);
+                        }
+                    }
+                } else {
+                    tab.blob_synced_level.set(0);
+                }
+            }
+        }
+    }
+
+    fn refresh_bookmarks_ui(&self) {
+        let items: Vec<(String, String)> = self
+            .db
+            .fetch_bookmarks()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|b| (b.url, b.title))
+            .collect();
+        self.toolbar.refresh_bookmarks_bar(&items);
+
+        if let Some(tab) = self.active_tab() {
+            let url = effective_display_url(&tab);
+            self.toolbar
+                .omnibox()
+                .set_bookmarked(self.db.is_bookmarked(&url));
+        }
+    }
+
+    fn toggle_bookmarks_bar(&self) {
+        let next = !self.config.show_bookmarks_bar();
+        let _ = self.config.set_show_bookmarks_bar(next);
+        self.toolbar.set_bookmarks_bar_visible(next);
+        if next {
+            self.refresh_bookmarks_ui();
+        }
+    }
+
+    fn apply_tab_zoom(&self, tab: &TabEntry, percent: u32, is_active: bool) {
+        let clamped = percent.clamp(30, 300);
+        tab.zoom_percent.set(clamped);
+        let factor = (clamped as f64) / 100.0;
+        tab.webview.set_zoom_level(factor);
+        let js =
+            format!("if (window.__kestrelSetZoom) {{ window.__kestrelSetZoom({factor:.2}); }}");
+        tab.webview.evaluate_javascript(&js);
+        if is_active {
+            self.toolbar.set_zoom_percent(clamped);
+        }
+    }
+
+    fn sync_chrome_for_tab(&self, tab: &TabEntry) {
+        let display_url = effective_display_url(tab);
+        self.toolbar.omnibox().set_text(&display_url);
+        self.toolbar
+            .omnibox()
+            .set_bookmarked(self.db.is_bookmarked(&display_url));
+        self.toolbar.set_zoom_percent(tab.zoom_percent.get());
+        self.toolbar
+            .adblock()
+            .set_blocked_count(tab.blocked_count.get(), self.total_blocked.get());
+        self.toolbar.set_loading(tab.loading.get());
+        self.toolbar
+            .set_nav_state(tab.can_go_back(), tab.can_go_forward());
+        self.set_status_text("");
+
+        let title = tab.title.borrow().clone();
+        if title.trim().is_empty() {
+            self.window.set_title(Some("Kestrel Browser"));
+        } else {
+            self.window
+                .set_title(Some(&format!("{} — Kestrel Browser", title)));
+        }
+    }
+
+    fn set_tab_and_window_title(&self, tab: &TabEntry, title: &str, is_active: bool) {
+        *tab.title.borrow_mut() = title.to_string();
+        self.tabbar.set_tab_title(tab.tab_id, title);
+        if is_active {
+            self.window
+                .set_title(Some(&format!("{} — Kestrel Browser", title)));
+        }
+    }
+
+    fn save_current_session(&self) {
+        if !self.config.restore_session() {
+            let _ = self.db.clear_session_tabs();
+            return;
+        }
+        let active_id = self.active_tab_id.get();
+        let ordered_ids = self.tabbar.tab_ids_in_order();
+        let mut list = Vec::with_capacity(ordered_ids.len());
+        for id in ordered_ids {
+            if let Some(t) = self.find_tab(id) {
+                let u = t.logical_url.borrow().clone();
+                let url = if u.trim().is_empty() || u == "about:blank" {
+                    "kestrel://home".to_string()
+                } else {
+                    u
+                };
+                let title = t.title.borrow().clone();
+                list.push((url, title, t.tab_id == active_id));
+            }
+        }
+        if let Err(e) = self.db.save_session_tabs(&list) {
+            log::warn!("Failed to save session tabs: {e}");
+        }
+    }
+
+    fn navigate_tab(&self, tab: &TabEntry, url: &str, is_active: bool, push_history: bool) {
+        let clean_url = if let Some(q) = internal_pages::query_string(url) {
+            if internal_pages::classify(url) == Some(Page::Settings) {
+                self.apply_settings_query(q);
+                "kestrel://settings"
+            } else {
+                url
+            }
+        } else if url.trim().is_empty() || url.trim() == "about:blank" {
+            "kestrel://home"
+        } else {
+            url
+        };
+
+        *tab.logical_url.borrow_mut() = clean_url.to_string();
+        tab.blocked_count.set(0);
+
+        if push_history {
+            tab.traversing_history.set(false);
+            tab.record_navigation(clean_url);
+        }
+
+        if is_active {
+            self.toolbar.omnibox().set_text(clean_url);
+            self.toolbar
+                .omnibox()
+                .set_bookmarked(self.db.is_bookmarked(clean_url));
+            self.toolbar
+                .adblock()
+                .set_blocked_count(0, self.total_blocked.get());
+            self.toolbar
+                .set_nav_state(tab.can_go_back(), tab.can_go_forward());
+            self.set_status_text("");
+        }
+
+        let is_internal = internal_pages::is_internal(clean_url);
+        self.tabbar
+            .clear_tab_favicon_texture(tab.tab_id, is_internal);
+
+        let lang = self.config.language();
+        let dark = self.config.dark_theme();
+        let vi = lang == "vi";
+
+        match internal_pages::classify(clean_url) {
+            Some(Page::Home) => {
+                let top_bm: Vec<(String, String)> = self
+                    .db
+                    .fetch_bookmarks()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .take(6)
+                    .map(|b| (b.url, b.title))
+                    .collect();
+                let html = internal_pages::home::render_dashboard(
+                    &lang,
+                    dark,
+                    self.db.bookmark_count(),
+                    self.db.history_count(),
+                    self.config.adblock_level(),
+                    self.total_blocked.get(),
+                    &self.config.search_engine(),
+                    &top_bm,
+                );
+                tab.webview.load_html(&html, None);
+                self.set_tab_and_window_title(
+                    tab,
+                    if vi { "Tab mới" } else { "New Tab" },
+                    is_active,
+                );
+            }
+            Some(Page::About) => {
+                let html = internal_pages::about::render(&lang, dark);
+                tab.webview.load_html(&html, None);
+                self.set_tab_and_window_title(
+                    tab,
+                    if vi {
+                        "Giới thiệu Kestrel"
+                    } else {
+                        "About Kestrel"
+                    },
+                    is_active,
+                );
+            }
+            Some(Page::Settings) => {
+                let html = internal_pages::settings::render_full(
+                    &lang,
+                    &self.config.homepage(),
+                    &self.config.search_engine(),
+                    dark,
+                    self.config.adblock_level(),
+                    &self.config.user_agent(),
+                    self.config.restore_session(),
+                    self.config.show_bookmarks_bar(),
+                );
+                tab.webview.load_html(&html, None);
+                self.set_tab_and_window_title(
+                    tab,
+                    if vi { "Cài đặt" } else { "Settings" },
+                    is_active,
+                );
+            }
+            Some(Page::History) => {
+                let records = self
+                    .db
+                    .fetch_history(300)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|r| (r.id.unwrap_or(0), r.url, r.title, r.timestamp))
+                    .collect::<Vec<_>>();
+                let html = internal_pages::history::render(&records, &lang, dark);
+                tab.webview.load_html(&html, None);
+                self.set_tab_and_window_title(
+                    tab,
+                    if vi { "Lịch sử" } else { "History" },
+                    is_active,
+                );
+            }
+            Some(Page::Bookmarks) => {
+                let records = self
+                    .db
+                    .fetch_bookmarks()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|r| r.id.map(|id| (id, r.url, r.title)))
+                    .collect::<Vec<_>>();
+                let html = internal_pages::bookmarks::render(&records, &lang, dark);
+                tab.webview.load_html(&html, None);
+                self.set_tab_and_window_title(
+                    tab,
+                    if vi { "Dấu trang" } else { "Bookmarks" },
+                    is_active,
+                );
+            }
+            None => {
+                let lv = self.config.adblock_level();
+                tab.webview.set_adblock_level(lv as i32);
+                if lv > 0 {
+                    if let Some((blob, actual_level)) =
+                        crate::adblock_rules::try_get_blob_with_actual_level(lv)
+                    {
+                        if !blob.is_empty() && tab.blob_synced_level.get() != actual_level {
+                            tab.webview.set_adblock_blob(blob.to_vec());
+                            tab.blob_synced_level.set(actual_level);
+                        }
+                    }
+                }
+                tab.webview.load_url(clean_url);
+            }
+        }
+    }
+
+    fn step_tab_history(&self, tab: &TabEntry, delta: isize) {
+        let target_url = {
+            let hist = tab.nav_history.borrow();
+            if hist.is_empty() {
+                return;
+            }
+            let cur = tab.nav_index.get() as isize;
+            let next = cur + delta;
+            if next < 0 || (next as usize) >= hist.len() {
+                return;
+            }
+            let next_idx = next as usize;
+            tab.nav_index.set(next_idx);
+            hist[next_idx].clone()
+        };
+
+        tab.traversing_history.set(true);
+        self.toolbar
+            .set_nav_state(tab.can_go_back(), tab.can_go_forward());
+        let is_active = self.active_tab_id.get() == tab.tab_id;
+        self.navigate_tab(tab, &target_url, is_active, false);
+    }
+
+    fn reload_or_stop_tab(&self, tab: &TabEntry) {
+        let is_active = self.active_tab_id.get() == tab.tab_id;
+        let current_url = tab.logical_url.borrow().clone();
+        let is_internal = internal_pages::is_internal(&current_url);
+
+        if tab.loading.get() && !is_internal {
+            tab.webview.evaluate_javascript("window.stop();");
+            tab.loading.set(false);
+            self.tabbar.set_tab_loading(tab.tab_id, false, false);
+            if is_active {
+                self.toolbar.set_loading(false);
+            }
+            return;
+        }
+
+        if is_internal {
+            self.navigate_tab(tab, &current_url, is_active, false);
+        } else {
+            tab.blocked_count.set(0);
+            if is_active {
+                self.toolbar
+                    .adblock()
+                    .set_blocked_count(0, self.total_blocked.get());
+            }
+            tab.webview.reload();
+        }
+    }
+
+    fn toggle_active_bookmark(&self) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let url = effective_display_url(&tab);
+        if url.is_empty()
+            || url.starts_with("data:")
+            || url == "about:blank"
+            || internal_pages::is_internal(&url)
+        {
+            return;
+        }
+
+        if self.db.is_bookmarked(&url) {
+            if let Err(e) = self.db.remove_bookmark_by_url(&url) {
+                log::warn!("Unbookmark failed: {e}");
+            } else {
+                self.toolbar.omnibox().set_bookmarked(false);
+                self.refresh_bookmarks_ui();
+            }
+        } else {
+            let title = tab
+                .webview
+                .title()
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| url.clone());
+            if let Err(e) = self.db.insert_bookmark(&url, &title) {
+                log::warn!("Bookmark failed: {e}");
+            } else {
+                self.toolbar.omnibox().set_bookmarked(true);
+                self.refresh_bookmarks_ui();
+            }
+        }
+    }
+
+    fn reopen_closed_tab(self: &Rc<Self>) {
+        let reopened = self.closed_tabs.borrow_mut().pop();
+        self.toolbar
+            .set_reopen_enabled(!self.closed_tabs.borrow().is_empty());
+        if let Some(url) = reopened {
+            self.open_tab(&url);
+        }
+    }
+
+    fn close_tab_by_id(self: &Rc<Self>, tab_id: u64) {
+        if let Some(closing) = self.find_tab(tab_id) {
+            let u = closing.logical_url.borrow().clone();
+            if !u.is_empty() && u != "about:blank" && u != "kestrel://home" {
+                let mut stack = self.closed_tabs.borrow_mut();
+                if stack.len() >= MAX_CLOSED_TABS {
+                    stack.remove(0);
+                }
+                stack.push(u);
+            }
+        }
+        self.toolbar
+            .set_reopen_enabled(!self.closed_tabs.borrow().is_empty());
+
+        self.tabbar.close_tab(tab_id);
+        self.tabs.borrow_mut().retain(|t| t.tab_id != tab_id);
+
+        if self.tabs.borrow().is_empty() {
+            let home = self.config.homepage();
+            self.open_tab(&home);
+        } else if let Some(new_active) = self.tabbar.active_tab_id() {
+            self.active_tab_id.set(new_active);
+            if let Some(tab) = self.find_tab(new_active) {
+                self.sync_chrome_for_tab(&tab);
+            }
+        }
+    }
+
+    fn handle_tab_context_action(self: &Rc<Self>, action: TabContextAction) {
+        match action {
+            TabContextAction::NewTab => {
+                let home = self.config.homepage();
+                self.open_tab(&home);
+                self.toolbar.omnibox().focus_and_select();
+            }
+            TabContextAction::Reload(id) => {
+                if let Some(tab) = self.find_tab(id) {
+                    self.reload_or_stop_tab(&tab);
+                }
+            }
+            TabContextAction::Duplicate(id) => {
+                if let Some(tab) = self.find_tab(id) {
+                    let url = effective_display_url(&tab);
+                    self.open_tab(&url);
+                }
+            }
+            TabContextAction::Close(id) => {
+                self.close_tab_by_id(id);
+            }
+            TabContextAction::CloseOthers(keep_id) => {
+                let others: Vec<u64> = self
+                    .tabbar
+                    .tab_ids_in_order()
+                    .into_iter()
+                    .filter(|&id| id != keep_id)
+                    .collect();
+                for id in others {
+                    self.close_tab_by_id(id);
+                }
+                self.tabbar.set_active_by_id(keep_id);
+            }
+            TabContextAction::CloseRight(anchor_id) => {
+                let ordered = self.tabbar.tab_ids_in_order();
+                if let Some(pos) = ordered.iter().position(|&id| id == anchor_id) {
+                    let right_ids: Vec<u64> = ordered[pos + 1..].to_vec();
+                    for id in right_ids {
+                        self.close_tab_by_id(id);
+                    }
+                }
+            }
+            TabContextAction::ReopenClosed => {
+                self.reopen_closed_tab();
+            }
+        }
+    }
+
+    fn apply_settings_query(&self, query: &str) {
+        use std::collections::HashMap;
+        let params: HashMap<String, String> = url::form_urlencoded::parse(query.as_bytes())
+            .into_owned()
+            .collect();
+        if params.contains_key("reset") {
+            let _ = self.config.reset_to_defaults();
+            self.apply_theme_everywhere(self.config.dark_theme());
+            self.apply_language_everywhere(&self.config.language());
+            let lv = self.config.adblock_level();
+            self.toolbar.set_adblock_level(lv);
+            self.sync_adblock_to_all_tabs(lv);
+            self.toolbar
+                .set_bookmarks_bar_visible(self.config.show_bookmarks_bar());
+            return;
+        }
+        if let Some(h) = params.get("homepage") {
+            let _ = self.config.set_homepage(h);
+        }
+        if let Some(s) = params.get("search_engine").or_else(|| params.get("search")) {
+            let _ = self.config.set_search_engine(s);
+        }
+        if let Some(ua) = params.get("user_agent") {
+            let _ = self.config.set_user_agent(ua);
+        }
+        if let Some(l) = params.get("language") {
+            let _ = self.config.set_language(l);
+            self.apply_language_everywhere(l);
+        }
+        if let Some(d) = params.get("dark_theme").or_else(|| params.get("dark")) {
+            let is_dark = d == "true" || d == "1" || d == "on";
+            let _ = self.config.set_dark_theme(is_dark);
+            self.apply_theme_everywhere(is_dark);
+        }
+        if let Some(r) = params.get("restore_session") {
+            let restore = r != "false" && r != "0";
+            let _ = self.config.set_restore_session(restore);
+        }
+        if let Some(b) = params.get("show_bookmarks_bar") {
+            let show = b == "true" || b == "1" || b == "on";
+            let _ = self.config.set_show_bookmarks_bar(show);
+            self.toolbar.set_bookmarks_bar_visible(show);
+        }
+        if let Some(ab) = params
+            .get("adblock_level")
+            .and_then(|v| v.parse::<u8>().ok())
+        {
+            let _ = self.config.set_adblock_level(ab);
+            self.toolbar.set_adblock_level(ab);
+            self.sync_adblock_to_all_tabs(ab);
+        }
+    }
+
+    fn open_tab(self: &Rc<Self>, url: &str) {
+        let ucm = UserContentManager::new();
+        ucm.register_script_message_handler("kestrel");
+        let dark_js = if self.config.dark_theme() {
+            "true"
+        } else {
+            "false"
+        };
+        let init_script = format!(
+            "window.__kestrelShieldsLevel = {}; window.__kestrelDarkTheme = {};",
+            self.config.adblock_level(),
+            dark_js
+        );
+        ucm.add_script(&UserScript::new(&init_script));
+        ucm.add_script(&UserScript::new(crate::compat::POLYFILL_SCRIPT));
+
+        let ua = self.config.user_agent();
+        let webview = WebView::with_user_content_manager_and_user_agent(&ucm, Some(&ua));
+        webview.set_hexpand(true);
+        webview.set_vexpand(true);
+        webview.set_dark_theme(self.config.dark_theme());
+
+        let logical_url = Rc::new(RefCell::new(url.to_string()));
+        let tab_title = Rc::new(RefCell::new(
+            if self.config.language() == "vi" {
+                "Tab mới"
+            } else {
+                "New Tab"
+            }
+            .to_string(),
+        ));
+        let blocked_count = Rc::new(Cell::new(0u32));
+        let loading = Rc::new(Cell::new(false));
+        let blob_synced_level = Rc::new(Cell::new(0u8));
+        let zoom_percent = Rc::new(Cell::new(100u32));
+        let nav_history = Rc::new(RefCell::new(Vec::new()));
+        let nav_index = Rc::new(Cell::new(0usize));
+        let traversing_history = Rc::new(Cell::new(false));
+
+        let tab_id = {
+            let ctx = self.clone();
+            let init_title = tab_title.borrow().clone();
+            self.tabbar
+                .add_tab(&webview, &init_title, move |closed_id| {
+                    ctx.close_tab_by_id(closed_id);
+                })
+        };
+
+        let entry = TabEntry {
+            tab_id,
+            webview: webview.clone(),
+            logical_url: logical_url.clone(),
+            title: tab_title.clone(),
+            blocked_count: blocked_count.clone(),
+            loading: loading.clone(),
+            blob_synced_level: blob_synced_level.clone(),
+            zoom_percent: zoom_percent.clone(),
+            nav_history: nav_history.clone(),
+            nav_index: nav_index.clone(),
+            traversing_history: traversing_history.clone(),
+            ucm: ucm.clone(),
+        };
+
+        self.tabs.borrow_mut().push(entry.clone());
+        self.active_tab_id.set(tab_id);
+
+        // ---- Page-to-native IPC message handler ----
+        {
+            let ctx = self.clone();
+            let blocked_c = blocked_count.clone();
+            ucm.connect_script_message_received(move |_ucm, _name, body| {
+                let Some(v) = parse_ipc_json(body) else {
+                    log::warn!("Invalid IPC JSON: {}", body);
+                    return;
+                };
+                let action = v.get("action").and_then(|a| a.as_str()).unwrap_or("");
+                let is_active = ctx.active_tab_id.get() == tab_id;
+
+                match action {
+                    "adblock-cosmetic-hit" => {
+                        if ctx.config.adblock_level() == 0 {
+                            return;
+                        }
+                        let hit = v
+                            .get("count")
+                            .and_then(|c| c.as_u64())
+                            .unwrap_or(1)
+                            .min(500) as u32;
+                        let new_tab_count = blocked_c.get().saturating_add(hit);
+                        let new_total = ctx.total_blocked.get().saturating_add(hit as u64);
+                        blocked_c.set(new_tab_count);
+                        ctx.total_blocked.set(new_total);
+                        if is_active {
+                            ctx.toolbar
+                                .adblock()
+                                .set_blocked_count(new_tab_count, new_total);
+                        }
+                    }
+                    "link-hover" => {
+                        if is_active {
+                            let url = v.get("url").and_then(|u| u.as_str()).unwrap_or("");
+                            ctx.set_status_text(url);
+                        }
+                    }
+                    "find-result" => {
+                        if is_active {
+                            let current =
+                                v.get("current").and_then(|c| c.as_u64()).unwrap_or(0) as usize;
+                            let total =
+                                v.get("total").and_then(|t| t.as_u64()).unwrap_or(0) as usize;
+                            ctx.toolbar.set_find_status(current, total);
+                        }
+                    }
+                    "open-new-tab" => {
+                        if let Some(u) = v.get("url").and_then(|u| u.as_str()) {
+                            let search_engine = ctx.config.search_engine();
+                            let normalized =
+                                navigation::normalize_url_with_search(u, &search_engine);
+                            ctx.open_tab(&normalized);
+                        }
+                    }
+                    "navigate" => {
+                        if let Some(u) = v.get("url").and_then(|u| u.as_str()) {
+                            let search_engine = ctx.config.search_engine();
+                            let normalized =
+                                navigation::normalize_url_with_search(u, &search_engine);
+                            if let Some(tab) = ctx.find_tab(tab_id) {
+                                ctx.navigate_tab(&tab, &normalized, is_active, true);
+                            }
+                        }
+                    }
+                    "save-settings" => {
+                        let old_lang = ctx.config.language();
+                        if let Some(h) = v.get("homepage").and_then(|x| x.as_str()) {
+                            let _ = ctx.config.set_homepage(h);
+                        }
+                        if let Some(s) = v
+                            .get("search_engine")
+                            .or_else(|| v.get("search"))
+                            .and_then(|x| x.as_str())
+                        {
+                            let _ = ctx.config.set_search_engine(s);
+                        }
+                        if let Some(ua) = v.get("user_agent").and_then(|x| x.as_str()) {
+                            let _ = ctx.config.set_user_agent(ua);
+                        }
+                        if let Some(l) = v.get("language").and_then(|x| x.as_str()) {
+                            let _ = ctx.config.set_language(l);
+                        }
+                        if let Some(d) = v
+                            .get("dark_theme")
+                            .or_else(|| v.get("dark"))
+                            .and_then(|x| x.as_bool())
+                        {
+                            let _ = ctx.config.set_dark_theme(d);
+                            ctx.apply_theme_everywhere(d);
+                        }
+                        if let Some(restore) = v.get("restore_session").and_then(|x| x.as_bool()) {
+                            let _ = ctx.config.set_restore_session(restore);
+                        }
+                        if let Some(show_bm) = v.get("show_bookmarks_bar").and_then(|x| x.as_bool())
+                        {
+                            let _ = ctx.config.set_show_bookmarks_bar(show_bm);
+                            ctx.toolbar.set_bookmarks_bar_visible(show_bm);
+                            if show_bm {
+                                ctx.refresh_bookmarks_ui();
+                            }
+                        }
+                        if let Some(ab) = v.get("adblock_level").and_then(|x| {
+                            x.as_u64()
+                                .or_else(|| x.as_str().and_then(|s| s.parse::<u64>().ok()))
+                        }) {
+                            let level = (ab as u8).min(2);
+                            let _ = ctx.config.set_adblock_level(level);
+                            ctx.toolbar.set_adblock_level(level);
+                            ctx.sync_adblock_to_all_tabs(level);
+                        }
+                        let new_lang = ctx.config.language();
+                        if new_lang != old_lang {
+                            ctx.apply_language_everywhere(&new_lang);
+                            if let Some(tab) = ctx.find_tab(tab_id) {
+                                let cur = tab.logical_url.borrow().clone();
+                                if internal_pages::classify(&cur) == Some(Page::Settings) {
+                                    ctx.navigate_tab(&tab, "kestrel://settings", is_active, false);
+                                }
+                            }
+                        }
+                    }
+                    "reset-settings" => {
+                        let _ = ctx.config.reset_to_defaults();
+                        ctx.apply_theme_everywhere(ctx.config.dark_theme());
+                        ctx.apply_language_everywhere(&ctx.config.language());
+                        let lv = ctx.config.adblock_level();
+                        ctx.toolbar.set_adblock_level(lv);
+                        ctx.sync_adblock_to_all_tabs(lv);
+                        ctx.toolbar
+                            .set_bookmarks_bar_visible(ctx.config.show_bookmarks_bar());
+                        if let Some(tab) = ctx.find_tab(tab_id) {
+                            ctx.navigate_tab(&tab, "kestrel://settings", is_active, false);
+                        }
+                    }
+                    "add-bookmark" => {
+                        if let (Some(u), Some(t)) = (
+                            v.get("url").and_then(|x| x.as_str()),
+                            v.get("title").and_then(|x| x.as_str()),
+                        ) {
+                            let norm = navigation::normalize_url(u);
+                            let title = if t.trim().is_empty() { &norm } else { t.trim() };
+                            if let Err(e) = ctx.db.insert_bookmark(&norm, title) {
+                                log::warn!("Add bookmark failed: {e}");
+                            } else {
+                                ctx.refresh_bookmarks_ui();
+                            }
+                        }
+                    }
+                    "remove-bookmark" => {
+                        if let Some(id) = v.get("id").and_then(|x| x.as_i64()) {
+                            let _ = ctx.db.remove_bookmark(id);
+                        } else if let Some(u) = v.get("url").and_then(|x| x.as_str()) {
+                            let norm = navigation::normalize_url(u);
+                            let _ = ctx.db.remove_bookmark_by_url(&norm);
+                            let _ = ctx.db.remove_bookmark_by_url(u);
+                        }
+                        ctx.refresh_bookmarks_ui();
+                    }
+                    "clear-bookmarks" => {
+                        let _ = ctx.db.clear_bookmarks();
+                        ctx.refresh_bookmarks_ui();
+                        if let Some(tab) = ctx.find_tab(tab_id) {
+                            let cur = tab.logical_url.borrow().clone();
+                            ctx.navigate_tab(&tab, &cur, is_active, false);
+                        }
+                    }
+                    "clear-history" => {
+                        if let Err(e) = ctx.db.clear_history() {
+                            log::warn!("Clear history failed: {e}");
+                        }
+                    }
+                    "delete-history" => {
+                        if let Some(id) = v.get("id").and_then(|x| x.as_i64()) {
+                            let _ = ctx.db.delete_history_item(id);
+                        }
+                    }
+                    _ => log::debug!("Unhandled IPC action: {}", action),
+                }
+            });
+        }
+
+        // ---- Title changed ----
+        {
+            let ctx = self.clone();
+            let title_c = tab_title.clone();
+            webview.connect_title_notify(move |wv| {
+                let title = wv
+                    .title()
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or_else(|| "Untitled".into());
+                *title_c.borrow_mut() = title.clone();
+                ctx.tabbar.set_tab_title(tab_id, &title);
+                if ctx.active_tab_id.get() == tab_id {
+                    ctx.window
+                        .set_title(Some(&format!("{} — Kestrel Browser", title)));
+                }
+            });
+        }
+
+        // ---- Real Website Favicon Changed (Servo 0.9) ----
+        {
+            let ctx = self.clone();
+            let logical_c = logical_url.clone();
+            webview.connect_favicon_changed(move |wv| {
+                let cur = logical_c.borrow().clone();
+                if internal_pages::is_internal(&cur) {
+                    return;
+                }
+                if let Some(tex) = wv.favicon_texture() {
+                    ctx.tabbar.set_tab_favicon_texture(tab_id, &tex);
+                }
+            });
+        }
+
+        // ---- Native Hover Status Text Changed (Servo 0.9) ----
+        {
+            let ctx = self.clone();
+            webview.connect_status_text_changed(move |_wv, text| {
+                if ctx.active_tab_id.get() == tab_id {
+                    ctx.set_status_text(text);
+                }
+            });
+        }
+
+        // ---- Native HTML5 Fullscreen State Changed (Servo 0.9) ----
+        {
+            let ctx = self.clone();
+            webview.connect_fullscreen_changed(move |_wv, is_fullscreen| {
+                if ctx.active_tab_id.get() == tab_id {
+                    ctx.set_window_chrome_fullscreen(is_fullscreen);
+                }
+            });
+        }
+
+        // ---- Native window.close() Requested (Servo 0.9) ----
+        {
+            let ctx = self.clone();
+            webview.connect_close_requested(move |_wv| {
+                ctx.close_tab_by_id(tab_id);
+            });
+        }
+
+        // ---- URI changed ----
+        {
+            let ctx = self.clone();
+            let logical_c = logical_url.clone();
+            let blocked_c = blocked_count.clone();
+            let trav_c = traversing_history.clone();
+            webview.connect_uri_notify(move |wv| {
+                if let Some(uri) = wv.uri() {
+                    if uri.starts_with("data:") {
+                        return;
+                    }
+                    let current_logical = logical_c.borrow().clone();
+                    if uri == "about:blank" && internal_pages::is_internal(&current_logical) {
+                        return;
+                    }
+                    *logical_c.borrow_mut() = uri.clone();
+                    if let Some(tab) = ctx.find_tab(tab_id) {
+                        if trav_c.get() {
+                            tab.update_current_history_entry(&uri);
+                        } else {
+                            tab.record_navigation(&uri);
+                        }
+                        if ctx.active_tab_id.get() == tab_id {
+                            ctx.toolbar
+                                .set_nav_state(tab.can_go_back(), tab.can_go_forward());
+                        }
+                    }
+                    if ctx.active_tab_id.get() == tab_id {
+                        ctx.toolbar.omnibox().set_text(&uri);
+                        ctx.toolbar
+                            .omnibox()
+                            .set_bookmarked(ctx.db.is_bookmarked(&uri));
+                        ctx.toolbar
+                            .adblock()
+                            .set_blocked_count(blocked_c.get(), ctx.total_blocked.get());
+                    }
+                }
+            });
+        }
+
+        // ---- Load state changed ----
+        {
+            let ctx = self.clone();
+            let logical_c = logical_url.clone();
+            let loading_c = loading.clone();
+            let synced_lvl_c = blob_synced_level.clone();
+            let trav_c = traversing_history.clone();
+            webview.connect_load_changed(move |wv, event| {
+                let current_logical = logical_c.borrow().clone();
+                let is_internal = internal_pages::is_internal(&current_logical);
+
+                if !is_internal {
+                    let lv = ctx.config.adblock_level();
+                    if synced_lvl_c.get() != lv {
+                        wv.set_adblock_level(lv as i32);
+                        if lv > 0 {
+                            if let Some((blob, actual_level)) =
+                                crate::adblock_rules::try_get_blob_with_actual_level(lv)
+                            {
+                                if !blob.is_empty() && synced_lvl_c.get() != actual_level {
+                                    wv.set_adblock_blob(blob.to_vec());
+                                    synced_lvl_c.set(actual_level);
+                                }
+                            }
+                        } else {
+                            synced_lvl_c.set(0);
+                        }
+                    }
+                }
+
+                match event {
+                    LoadEvent::Finished => {
+                        trav_c.set(false);
+                        if loading_c.get() {
+                            loading_c.set(false);
+                            ctx.tabbar.set_tab_loading(tab_id, false, is_internal);
+                        }
+                        if ctx.active_tab_id.get() == tab_id {
+                            ctx.toolbar.set_loading(false);
+                        }
+                        if let Some(uri) = wv.uri() {
+                            if uri.starts_with("http://") || uri.starts_with("https://") {
+                                let title = wv
+                                    .title()
+                                    .filter(|t| !t.trim().is_empty())
+                                    .unwrap_or_else(|| uri.clone());
+                                let _ = ctx.db.insert_history(&uri, &title);
+                            }
+                        }
+                    }
+                    _ => {
+                        if !loading_c.get() {
+                            loading_c.set(true);
+                            ctx.tabbar.set_tab_loading(tab_id, true, is_internal);
+                        }
+                        if ctx.active_tab_id.get() == tab_id {
+                            ctx.toolbar.set_loading(true);
+                        }
+                    }
+                }
+            });
+        }
+
+        // ---- Adblock blocked (Network level) ----
+        {
+            let ctx = self.clone();
+            let blocked_c = blocked_count.clone();
+            webview.connect_adblock_blocked(move |_wv, url, resource_type| {
+                let new_tab_count = blocked_c.get().saturating_add(1);
+                let new_total = ctx.total_blocked.get().saturating_add(1);
+                blocked_c.set(new_tab_count);
+                ctx.total_blocked.set(new_total);
+                log::debug!(
+                    "[Shields] Blocked #{new_tab_count} (total {new_total}): {url} ({resource_type})"
+                );
+                if ctx.active_tab_id.get() == tab_id {
+                    ctx.toolbar
+                        .adblock()
+                        .set_blocked_count(new_tab_count, new_total);
+                }
+            });
+        }
+
+        // ---- Popups (`target="_blank"` / `window.open`) ----
+        {
+            let ctx = self.clone();
+            webview.connect_create_web_view(move |_wv, popup_url| {
+                if !popup_url.trim().is_empty() {
+                    ctx.open_tab(popup_url);
+                }
+            });
+        }
+
+        self.navigate_tab(&entry, url, true, true);
+        self.tabbar.set_active_by_id(tab_id);
+    }
 }
 
 pub struct MainWindow {
@@ -176,133 +1133,135 @@ pub struct MainWindow {
 }
 
 impl MainWindow {
-    pub fn new(app: &Application, db: Rc<Database>, config: Rc<Config>) -> Self {
+    pub fn new(
+        app: &Application,
+        db: Rc<Database>,
+        config: Rc<Config>,
+        initial_urls: Option<Vec<String>>,
+    ) -> Self {
         let window = ApplicationWindow::builder()
             .application(app)
             .title("Kestrel Browser")
-            .default_width(1400)
+            .default_width(1420)
             .default_height(900)
             .build();
+        window.set_icon_name(Some("io.github.locshadowvn.Kestrel"));
         window.add_css_class("kestrel-window");
         apply_window_theme(&window, config.dark_theme());
 
-        let tabs: Rc<RefCell<Vec<TabEntry>>> = Rc::new(RefCell::new(Vec::new()));
-        let closed_tabs: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
-        let active_tab_id: Rc<Cell<u64>> = Rc::new(Cell::new(0));
-        let total_blocked: Rc<Cell<u64>> = Rc::new(Cell::new(0));
-
         let tabbar = Rc::new(TabBar::new());
+        let ctx_slot: Rc<RefCell<Option<Rc<BrowserCtx>>>> = Rc::new(RefCell::new(None));
+
         let toolbar = Rc::new(Toolbar::new({
-            let tabs_c = tabs.clone();
-            let config_c = config.clone();
+            let ctx_slot = ctx_slot.clone();
             move |level: u8| {
                 log::info!("Adblock level changed to {level}");
-                if let Err(e) = config_c.set_adblock_level(level) {
-                    log::warn!("Failed to save adblock level: {e}");
+                if let Some(ctx) = ctx_slot.borrow().as_ref() {
+                    if let Err(e) = ctx.config.set_adblock_level(level) {
+                        log::warn!("Failed to save adblock level: {e}");
+                    }
+                    ctx.sync_adblock_to_all_tabs(level);
                 }
-                sync_adblock_to_all_tabs(&tabs_c, level);
             }
         }));
         toolbar.set_adblock_level(config.adblock_level());
+        toolbar.set_bookmarks_bar_visible(config.show_bookmarks_bar());
 
-        // ---- Lưu phiên (Session Save) khi đóng cửa sổ ----
+        let status_pill = Label::new(None);
+        status_pill.add_css_class("kestrel-status-pill");
+        status_pill.set_halign(Align::Start);
+        status_pill.set_valign(Align::End);
+        status_pill.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+        status_pill.set_max_width_chars(88);
+        status_pill.set_can_target(false);
+        status_pill.set_visible(false);
+
+        let ctx = Rc::new(BrowserCtx {
+            window: window.clone(),
+            tabs: RefCell::new(Vec::new()),
+            closed_tabs: RefCell::new(Vec::new()),
+            active_tab_id: Cell::new(0),
+            total_blocked: Cell::new(0),
+            tabbar: tabbar.clone(),
+            toolbar: toolbar.clone(),
+            status_pill: status_pill.clone(),
+            db,
+            config,
+        });
+        *ctx_slot.borrow_mut() = Some(ctx.clone());
+
+        // Apply initial language & bookmarks bar state
+        ctx.apply_language_everywhere(&ctx.config.language());
+
+        // ---- Session Save on Close ----
         {
-            let tabs_c = tabs.clone();
-            let active_c = active_tab_id.clone();
-            let db_c = db.clone();
+            let ctx = ctx.clone();
             window.connect_close_request(move |_| {
-                save_current_session(&tabs_c, active_c.get(), &db_c);
+                ctx.save_current_session();
                 glib::Propagation::Proceed
             });
         }
 
-        // ---- Toolbar: Back ----
+        // ---- Toolbar Signals ----
         {
-            let tabs_c = tabs.clone();
-            let active_c = active_tab_id.clone();
-            let db_c = db.clone();
-            let config_c = config.clone();
-            let toolbar_c = toolbar.clone();
-            let tabbar_c = tabbar.clone();
-            let window_c = window.clone();
-            let total_c = total_blocked.clone();
+            let ctx = ctx.clone();
             toolbar.on_back(move || {
-                let id = active_c.get();
-                if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                    step_tab_history(
-                        tab,
-                        -1,
-                        &db_c,
-                        &config_c,
-                        &toolbar_c,
-                        &tabbar_c,
-                        &window_c,
-                        &total_c,
-                    );
+                if let Some(tab) = ctx.active_tab() {
+                    ctx.step_tab_history(&tab, -1);
                 }
             });
         }
-
-        // ---- Toolbar: Forward ----
         {
-            let tabs_c = tabs.clone();
-            let active_c = active_tab_id.clone();
-            let db_c = db.clone();
-            let config_c = config.clone();
-            let toolbar_c = toolbar.clone();
-            let tabbar_c = tabbar.clone();
-            let window_c = window.clone();
-            let total_c = total_blocked.clone();
+            let ctx = ctx.clone();
             toolbar.on_forward(move || {
-                let id = active_c.get();
-                if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                    step_tab_history(
-                        tab,
-                        1,
-                        &db_c,
-                        &config_c,
-                        &toolbar_c,
-                        &tabbar_c,
-                        &window_c,
-                        &total_c,
-                    );
+                if let Some(tab) = ctx.active_tab() {
+                    ctx.step_tab_history(&tab, 1);
                 }
             });
         }
-
-        // ---- Toolbar: Reload ----
         {
-            let tabs_c = tabs.clone();
-            let active_c = active_tab_id.clone();
-            let db_c = db.clone();
-            let config_c = config.clone();
-            let toolbar_c = toolbar.clone();
-            let tabbar_c = tabbar.clone();
-            let window_c = window.clone();
-            let total_c = total_blocked.clone();
+            let ctx = ctx.clone();
             toolbar.on_reload(move || {
-                let id = active_c.get();
-                if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                    reload_tab(
-                        tab,
-                        &db_c,
-                        &config_c,
-                        &toolbar_c,
-                        &tabbar_c,
-                        &window_c,
-                        &total_c,
-                    );
+                if let Some(tab) = ctx.active_tab() {
+                    ctx.reload_or_stop_tab(&tab);
                 }
             });
         }
-
-        // ---- Toolbar: Find in Page (Ctrl+F) ----
         {
-            let tabs_c = tabs.clone();
-            let active_c = active_tab_id.clone();
+            let ctx = ctx.clone();
+            toolbar.on_home(move || {
+                let home = ctx.config.homepage();
+                if let Some(tab) = ctx.active_tab() {
+                    ctx.navigate_tab(&tab, &home, true, true);
+                }
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            toolbar.on_bookmark(move || ctx.toggle_active_bookmark());
+        }
+        {
+            let ctx = ctx.clone();
+            toolbar.on_bookmarks_button(move || {
+                if let Some(tab) = ctx.active_tab() {
+                    ctx.navigate_tab(&tab, "kestrel://bookmarks", true, true);
+                }
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            toolbar.on_bookmark_bar_open(move |url, new_tab| {
+                if new_tab {
+                    ctx.open_tab(url);
+                } else if let Some(tab) = ctx.active_tab() {
+                    ctx.navigate_tab(&tab, url, true, true);
+                }
+            });
+        }
+        {
+            let ctx = ctx.clone();
             toolbar.on_find(move |query, backwards| {
-                let id = active_c.get();
-                if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
+                if let Some(tab) = ctx.active_tab() {
                     let q_json =
                         serde_json::to_string(query).unwrap_or_else(|_| "\"\"".to_string());
                     let bw = if backwards { "true" } else { "false" };
@@ -313,324 +1272,149 @@ impl MainWindow {
                 }
             });
         }
-
-        // ---- Omnibox: Reset Zoom (Click vào huy hiệu % trên thanh địa chỉ) ----
         {
-            let tabs_c = tabs.clone();
-            let active_c = active_tab_id.clone();
-            let toolbar_c = toolbar.clone();
-            toolbar.omnibox().on_zoom_reset(move || {
-                let id = active_c.get();
-                if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                    apply_tab_zoom(tab, 100, &toolbar_c, true);
+            let ctx = ctx.clone();
+            toolbar.on_zoom_in(move || {
+                if let Some(tab) = ctx.active_tab() {
+                    let next = (tab.zoom_percent.get() + 10).min(300);
+                    ctx.apply_tab_zoom(&tab, next, true);
                 }
             });
         }
-
-        // ---- Omnibox Enter → Navigate ----
         {
-            let tabs_c = tabs.clone();
-            let active_c = active_tab_id.clone();
-            let db_c = db.clone();
-            let config_c = config.clone();
-            let toolbar_c = toolbar.clone();
-            let tabbar_c = tabbar.clone();
-            let window_c = window.clone();
-            let total_c = total_blocked.clone();
+            let ctx = ctx.clone();
+            toolbar.on_zoom_out(move || {
+                if let Some(tab) = ctx.active_tab() {
+                    let next = tab.zoom_percent.get().saturating_sub(10).max(30);
+                    ctx.apply_tab_zoom(&tab, next, true);
+                }
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            toolbar.on_zoom_reset(move || {
+                if let Some(tab) = ctx.active_tab() {
+                    ctx.apply_tab_zoom(&tab, 100, true);
+                }
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            toolbar.on_fullscreen(move || ctx.toggle_window_fullscreen());
+        }
+        {
+            let ctx = ctx.clone();
+            toolbar.on_toggle_bookmarks_bar(move || ctx.toggle_bookmarks_bar());
+        }
+        {
+            let ctx = ctx.clone();
+            toolbar.on_toggle_theme(move || {
+                let next = !ctx.config.dark_theme();
+                let _ = ctx.config.set_dark_theme(next);
+                ctx.apply_theme_everywhere(next);
+            });
+        }
+        {
+            let ctx = ctx.clone();
             toolbar.omnibox().on_activate(move |text| {
-                let search_engine = config_c.search_engine();
+                let search_engine = ctx.config.search_engine();
                 let url = navigation::normalize_url_with_search(text, &search_engine);
-                let id = active_c.get();
-                if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                    navigate_tab(
-                        tab,
-                        &url,
-                        &db_c,
-                        &config_c,
-                        &toolbar_c,
-                        &tabbar_c,
-                        &window_c,
-                        &total_c,
-                        true,
-                    );
+                if let Some(tab) = ctx.active_tab() {
+                    ctx.navigate_tab(&tab, &url, true, true);
                 }
             });
         }
-
-        // ---- Home button ----
         {
-            let tabs_c = tabs.clone();
-            let active_c = active_tab_id.clone();
-            let db_c = db.clone();
-            let config_c = config.clone();
-            let toolbar_c = toolbar.clone();
-            let tabbar_c = tabbar.clone();
-            let window_c = window.clone();
-            let total_c = total_blocked.clone();
-            toolbar.on_home(move || {
-                let home = config_c.homepage();
-                let id = active_c.get();
-                if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                    navigate_tab(
-                        tab,
-                        &home,
-                        &db_c,
-                        &config_c,
-                        &toolbar_c,
-                        &tabbar_c,
-                        &window_c,
-                        &total_c,
-                        true,
-                    );
-                }
-            });
+            let db = ctx.db.clone();
+            toolbar
+                .omnibox()
+                .on_query_suggestions(move |q| db.search_suggestions(q, 6));
         }
-
-        // ---- Omnibox Star Button: Toggle Bookmark ----
         {
-            let tabs_c = tabs.clone();
-            let active_c = active_tab_id.clone();
-            let db_c = db.clone();
-            let toolbar_c = toolbar.clone();
-            toolbar.on_bookmark(move || {
-                toggle_active_bookmark(&tabs_c, active_c.get(), &db_c, &toolbar_c);
-            });
-        }
-
-        // ---- Toolbar Bookmarks Quick Button ----
-        {
-            let tabs_c = tabs.clone();
-            let active_c = active_tab_id.clone();
-            let db_c = db.clone();
-            let config_c = config.clone();
-            let toolbar_c = toolbar.clone();
-            let tabbar_c = tabbar.clone();
-            let window_c = window.clone();
-            let total_c = total_blocked.clone();
-            toolbar.on_bookmarks_button(move || {
-                let id = active_c.get();
-                if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                    navigate_tab(
-                        tab,
-                        "kestrel://bookmarks",
-                        &db_c,
-                        &config_c,
-                        &toolbar_c,
-                        &tabbar_c,
-                        &window_c,
-                        &total_c,
-                        true,
-                    );
-                }
-            });
-        }
-
-        // ---- Tabbar: nút "+" ----
-        {
-            let tabs_c = tabs.clone();
-            let closed_c = closed_tabs.clone();
-            let tabbar_c = tabbar.clone();
-            let toolbar_c = toolbar.clone();
-            let db_c = db.clone();
-            let config_c = config.clone();
-            let active_c = active_tab_id.clone();
-            let total_c = total_blocked.clone();
-            let window_c = window.clone();
-            tabbar.on_new_tab(move || {
-                let home = config_c.homepage();
-                Self::open_tab(
-                    &window_c,
-                    &tabs_c,
-                    &closed_c,
-                    &tabbar_c,
-                    &toolbar_c,
-                    &db_c,
-                    &active_c,
-                    &total_c,
-                    &config_c,
-                    &home,
-                );
-            });
-        }
-
-        // ---- Menu: New Tab ----
-        {
-            let tabs_c = tabs.clone();
-            let closed_c = closed_tabs.clone();
-            let tabbar_c = tabbar.clone();
-            let toolbar_c = toolbar.clone();
-            let db_c = db.clone();
-            let config_c = config.clone();
-            let active_c = active_tab_id.clone();
-            let total_c = total_blocked.clone();
-            let window_c = window.clone();
+            let ctx = ctx.clone();
             toolbar.on_new_tab(move || {
-                let home = config_c.homepage();
-                Self::open_tab(
-                    &window_c,
-                    &tabs_c,
-                    &closed_c,
-                    &tabbar_c,
-                    &toolbar_c,
-                    &db_c,
-                    &active_c,
-                    &total_c,
-                    &config_c,
-                    &home,
-                );
+                let home = ctx.config.homepage();
+                ctx.open_tab(&home);
+                ctx.toolbar.omnibox().focus_and_select();
             });
         }
-
-        // ---- Menu: Bookmarks ----
         {
-            let tabs_c = tabs.clone();
-            let active_c = active_tab_id.clone();
-            let db_c = db.clone();
-            let config_c = config.clone();
-            let toolbar_c = toolbar.clone();
-            let tabbar_c = tabbar.clone();
-            let window_c = window.clone();
-            let total_c = total_blocked.clone();
+            let ctx = ctx.clone();
+            toolbar.on_reopen_closed_tab(move || ctx.reopen_closed_tab());
+        }
+        {
+            let ctx = ctx.clone();
             toolbar.on_bookmarks(move || {
-                let id = active_c.get();
-                if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                    navigate_tab(
-                        tab,
-                        "kestrel://bookmarks",
-                        &db_c,
-                        &config_c,
-                        &toolbar_c,
-                        &tabbar_c,
-                        &window_c,
-                        &total_c,
-                        true,
-                    );
+                if let Some(tab) = ctx.active_tab() {
+                    ctx.navigate_tab(&tab, "kestrel://bookmarks", true, true);
                 }
             });
         }
-
-        // ---- Menu: History ----
         {
-            let tabs_c = tabs.clone();
-            let active_c = active_tab_id.clone();
-            let db_c = db.clone();
-            let config_c = config.clone();
-            let toolbar_c = toolbar.clone();
-            let tabbar_c = tabbar.clone();
-            let window_c = window.clone();
-            let total_c = total_blocked.clone();
+            let ctx = ctx.clone();
             toolbar.on_history(move || {
-                let id = active_c.get();
-                if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                    navigate_tab(
-                        tab,
-                        "kestrel://history",
-                        &db_c,
-                        &config_c,
-                        &toolbar_c,
-                        &tabbar_c,
-                        &window_c,
-                        &total_c,
-                        true,
-                    );
+                if let Some(tab) = ctx.active_tab() {
+                    ctx.navigate_tab(&tab, "kestrel://history", true, true);
                 }
             });
         }
-
-        // ---- Menu: Settings ----
         {
-            let tabs_c = tabs.clone();
-            let active_c = active_tab_id.clone();
-            let db_c = db.clone();
-            let config_c = config.clone();
-            let toolbar_c = toolbar.clone();
-            let tabbar_c = tabbar.clone();
-            let window_c = window.clone();
-            let total_c = total_blocked.clone();
+            let ctx = ctx.clone();
             toolbar.on_settings(move || {
-                let id = active_c.get();
-                if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                    navigate_tab(
-                        tab,
-                        "kestrel://settings",
-                        &db_c,
-                        &config_c,
-                        &toolbar_c,
-                        &tabbar_c,
-                        &window_c,
-                        &total_c,
-                        true,
-                    );
+                if let Some(tab) = ctx.active_tab() {
+                    ctx.navigate_tab(&tab, "kestrel://settings", true, true);
                 }
             });
         }
-
-        // ---- Menu: About ----
         {
-            let tabs_c = tabs.clone();
-            let active_c = active_tab_id.clone();
-            let db_c = db.clone();
-            let config_c = config.clone();
-            let toolbar_c = toolbar.clone();
-            let tabbar_c = tabbar.clone();
-            let window_c = window.clone();
-            let total_c = total_blocked.clone();
+            let ctx = ctx.clone();
             toolbar.on_about(move || {
-                let id = active_c.get();
-                if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                    navigate_tab(
-                        tab,
-                        "kestrel://about",
-                        &db_c,
-                        &config_c,
-                        &toolbar_c,
-                        &tabbar_c,
-                        &window_c,
-                        &total_c,
-                        true,
-                    );
+                if let Some(tab) = ctx.active_tab() {
+                    ctx.navigate_tab(&tab, "kestrel://about", true, true);
                 }
             });
         }
-
-        // ---- Menu: Quit ----
         {
             let window_c = window.clone();
-            toolbar.on_quit(move || {
-                window_c.close();
-            });
+            toolbar.on_quit(move || window_c.close());
         }
 
-        // ---- Tab switch ----
+        // ---- TabBar Signals ----
         {
-            let tabs_c = tabs.clone();
-            let active_c = active_tab_id.clone();
-            let toolbar_c = toolbar.clone();
-            let db_c = db.clone();
-            let total_c = total_blocked.clone();
-            let window_c = window.clone();
+            let ctx = ctx.clone();
+            tabbar.on_new_tab(move || {
+                let home = ctx.config.homepage();
+                ctx.open_tab(&home);
+                ctx.toolbar.omnibox().focus_and_select();
+            });
+        }
+        {
+            let ctx = ctx.clone();
             tabbar.on_switch(move |tab_id| {
-                active_c.set(tab_id);
-                if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == tab_id) {
-                    sync_chrome_for_tab(tab, &toolbar_c, &db_c, &window_c, total_c.get());
+                if ctx.toolbar.is_find_bar_visible() {
+                    if let Some(prev) = ctx.active_tab() {
+                        prev.webview.evaluate_javascript(
+                            "if (window.__kestrelFind) window.__kestrelFind('', false);",
+                        );
+                    }
+                    ctx.toolbar.hide_find_bar();
+                }
+                ctx.active_tab_id.set(tab_id);
+                if let Some(tab) = ctx.find_tab(tab_id) {
+                    ctx.sync_chrome_for_tab(&tab);
                 }
             });
         }
+        {
+            let ctx = ctx.clone();
+            tabbar.on_tab_context_action(move |action| ctx.handle_tab_context_action(action));
+        }
 
-        // ---- Keyboard Shortcuts ----
+        // ---- Global Keyboard Shortcuts ----
         {
             let key_ctrl = EventControllerKey::new();
             key_ctrl.set_propagation_phase(PropagationPhase::Capture);
-
-            let window_c = window.clone();
-            let tabs_c = tabs.clone();
-            let closed_c = closed_tabs.clone();
-            let tabbar_c = tabbar.clone();
-            let toolbar_c = toolbar.clone();
-            let db_c = db.clone();
-            let config_c = config.clone();
-            let active_c = active_tab_id.clone();
-            let total_c = total_blocked.clone();
+            let ctx = ctx.clone();
 
             key_ctrl.connect_key_pressed(move |_, keyval, _keycode, state| {
                 let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
@@ -638,92 +1422,65 @@ impl MainWindow {
                 let alt = state.contains(gdk::ModifierType::ALT_MASK);
 
                 if keyval == gdk::Key::Escape {
-                    toolbar_c.hide_find_bar();
+                    if ctx.toolbar.is_find_bar_visible() {
+                        ctx.toolbar.hide_find_bar();
+                        if let Some(tab) = ctx.active_tab() {
+                            tab.webview.evaluate_javascript(
+                                "if (window.__kestrelFind) window.__kestrelFind('', false);",
+                            );
+                        }
+                        return glib::Propagation::Stop;
+                    }
                     return glib::Propagation::Proceed;
                 }
 
                 if keyval == gdk::Key::F11 {
-                    if window_c.is_fullscreen() {
-                        window_c.unfullscreen();
-                    } else {
-                        window_c.fullscreen();
-                    }
+                    ctx.toggle_window_fullscreen();
+                    return glib::Propagation::Stop;
+                }
+
+                if keyval == gdk::Key::F6 {
+                    ctx.toolbar.omnibox().focus_and_select();
                     return glib::Propagation::Stop;
                 }
 
                 if keyval == gdk::Key::F5 || (ctrl && matches!(keyval, gdk::Key::r | gdk::Key::R)) {
-                    let id = active_c.get();
-                    if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                        reload_tab(
-                            tab,
-                            &db_c,
-                            &config_c,
-                            &toolbar_c,
-                            &tabbar_c,
-                            &window_c,
-                            &total_c,
-                        );
+                    if let Some(tab) = ctx.active_tab() {
+                        ctx.reload_or_stop_tab(&tab);
                     }
                     return glib::Propagation::Stop;
                 }
 
                 if alt && keyval == gdk::Key::Left {
-                    let id = active_c.get();
-                    if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                        step_tab_history(
-                            tab,
-                            -1,
-                            &db_c,
-                            &config_c,
-                            &toolbar_c,
-                            &tabbar_c,
-                            &window_c,
-                            &total_c,
-                        );
+                    if let Some(tab) = ctx.active_tab() {
+                        ctx.step_tab_history(&tab, -1);
                     }
                     return glib::Propagation::Stop;
                 }
 
                 if alt && keyval == gdk::Key::Right {
-                    let id = active_c.get();
-                    if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                        step_tab_history(
-                            tab,
-                            1,
-                            &db_c,
-                            &config_c,
-                            &toolbar_c,
-                            &tabbar_c,
-                            &window_c,
-                            &total_c,
-                        );
+                    if let Some(tab) = ctx.active_tab() {
+                        ctx.step_tab_history(&tab, 1);
                     }
                     return glib::Propagation::Stop;
                 }
 
                 if alt && keyval == gdk::Key::Home {
-                    let home = config_c.homepage();
-                    let id = active_c.get();
-                    if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                        navigate_tab(
-                            tab,
-                            &home,
-                            &db_c,
-                            &config_c,
-                            &toolbar_c,
-                            &tabbar_c,
-                            &window_c,
-                            &total_c,
-                            true,
-                        );
+                    let home = ctx.config.homepage();
+                    if let Some(tab) = ctx.active_tab() {
+                        ctx.navigate_tab(&tab, &home, true, true);
                     }
                     return glib::Propagation::Stop;
                 }
 
                 if (alt && matches!(keyval, gdk::Key::d | gdk::Key::D))
-                    || (ctrl && matches!(keyval, gdk::Key::l | gdk::Key::L))
+                    || (ctrl
+                        && matches!(
+                            keyval,
+                            gdk::Key::l | gdk::Key::L | gdk::Key::k | gdk::Key::K
+                        ))
                 {
-                    toolbar_c.omnibox().focus_and_select();
+                    ctx.toolbar.omnibox().focus_and_select();
                     return glib::Propagation::Stop;
                 }
 
@@ -731,148 +1488,78 @@ impl MainWindow {
                     match keyval {
                         gdk::Key::t | gdk::Key::T => {
                             if shift {
-                                let reopened = closed_c.borrow_mut().pop();
-                                if let Some(url) = reopened {
-                                    Self::open_tab(
-                                        &window_c,
-                                        &tabs_c,
-                                        &closed_c,
-                                        &tabbar_c,
-                                        &toolbar_c,
-                                        &db_c,
-                                        &active_c,
-                                        &total_c,
-                                        &config_c,
-                                        &url,
-                                    );
-                                }
+                                ctx.reopen_closed_tab();
                             } else {
-                                let home = config_c.homepage();
-                                Self::open_tab(
-                                    &window_c,
-                                    &tabs_c,
-                                    &closed_c,
-                                    &tabbar_c,
-                                    &toolbar_c,
-                                    &db_c,
-                                    &active_c,
-                                    &total_c,
-                                    &config_c,
-                                    &home,
-                                );
-                                toolbar_c.omnibox().focus_and_select();
+                                let home = ctx.config.homepage();
+                                ctx.open_tab(&home);
+                                ctx.toolbar.omnibox().focus_and_select();
                             }
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::f | gdk::Key::F => {
-                            toolbar_c.toggle_find_bar();
+                            ctx.toolbar.toggle_find_bar();
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => {
-                            let id = active_c.get();
-                            if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
+                            if let Some(tab) = ctx.active_tab() {
                                 let next_pct = (tab.zoom_percent.get() + 10).min(300);
-                                apply_tab_zoom(tab, next_pct, &toolbar_c, true);
+                                ctx.apply_tab_zoom(&tab, next_pct, true);
                             }
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::minus | gdk::Key::underscore | gdk::Key::KP_Subtract => {
-                            let id = active_c.get();
-                            if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
+                            if let Some(tab) = ctx.active_tab() {
                                 let next_pct = tab.zoom_percent.get().saturating_sub(10).max(30);
-                                apply_tab_zoom(tab, next_pct, &toolbar_c, true);
+                                ctx.apply_tab_zoom(&tab, next_pct, true);
                             }
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::_0 | gdk::Key::KP_0 => {
-                            let id = active_c.get();
-                            if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                                apply_tab_zoom(tab, 100, &toolbar_c, true);
+                            if let Some(tab) = ctx.active_tab() {
+                                ctx.apply_tab_zoom(&tab, 100, true);
                             }
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::w | gdk::Key::W => {
-                            let id = active_c.get();
-                            Self::close_tab_by_id(
-                                id,
-                                &window_c,
-                                &tabs_c,
-                                &closed_c,
-                                &tabbar_c,
-                                &toolbar_c,
-                                &db_c,
-                                &active_c,
-                                &total_c,
-                                &config_c,
-                            );
+                            let id = ctx.active_tab_id.get();
+                            ctx.close_tab_by_id(id);
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::d | gdk::Key::D => {
-                            toggle_active_bookmark(&tabs_c, active_c.get(), &db_c, &toolbar_c);
+                            ctx.toggle_active_bookmark();
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::h | gdk::Key::H => {
-                            let id = active_c.get();
-                            if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                                navigate_tab(
-                                    tab,
-                                    "kestrel://history",
-                                    &db_c,
-                                    &config_c,
-                                    &toolbar_c,
-                                    &tabbar_c,
-                                    &window_c,
-                                    &total_c,
-                                    true,
-                                );
+                            if let Some(tab) = ctx.active_tab() {
+                                ctx.navigate_tab(&tab, "kestrel://history", true, true);
                             }
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::b | gdk::Key::B => {
-                            let id = active_c.get();
-                            if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                                navigate_tab(
-                                    tab,
-                                    "kestrel://bookmarks",
-                                    &db_c,
-                                    &config_c,
-                                    &toolbar_c,
-                                    &tabbar_c,
-                                    &window_c,
-                                    &total_c,
-                                    true,
-                                );
+                            if shift {
+                                ctx.toggle_bookmarks_bar();
+                            } else if let Some(tab) = ctx.active_tab() {
+                                ctx.navigate_tab(&tab, "kestrel://bookmarks", true, true);
                             }
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::comma => {
-                            let id = active_c.get();
-                            if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == id) {
-                                navigate_tab(
-                                    tab,
-                                    "kestrel://settings",
-                                    &db_c,
-                                    &config_c,
-                                    &toolbar_c,
-                                    &tabbar_c,
-                                    &window_c,
-                                    &total_c,
-                                    true,
-                                );
+                            if let Some(tab) = ctx.active_tab() {
+                                ctx.navigate_tab(&tab, "kestrel://settings", true, true);
                             }
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::q | gdk::Key::Q => {
-                            window_c.close();
+                            ctx.window.close();
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::Tab
                         | gdk::Key::ISO_Left_Tab
                         | gdk::Key::Page_Down
                         | gdk::Key::Page_Up => {
-                            let count = tabbar_c.count();
+                            let count = ctx.tabbar.count();
                             if count > 1 {
-                                let cur = tabbar_c.active_index();
+                                let cur = ctx.tabbar.active_index();
                                 let prev = shift
                                     || keyval == gdk::Key::ISO_Left_Tab
                                     || keyval == gdk::Key::Page_Up;
@@ -881,46 +1568,46 @@ impl MainWindow {
                                 } else {
                                     (cur + 1) % count
                                 };
-                                tabbar_c.set_active(next);
+                                ctx.tabbar.set_active(next);
                             }
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::_1 => {
-                            tabbar_c.set_active(0);
+                            ctx.tabbar.set_active(0);
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::_2 => {
-                            tabbar_c.set_active(1);
+                            ctx.tabbar.set_active(1);
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::_3 => {
-                            tabbar_c.set_active(2);
+                            ctx.tabbar.set_active(2);
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::_4 => {
-                            tabbar_c.set_active(3);
+                            ctx.tabbar.set_active(3);
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::_5 => {
-                            tabbar_c.set_active(4);
+                            ctx.tabbar.set_active(4);
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::_6 => {
-                            tabbar_c.set_active(5);
+                            ctx.tabbar.set_active(5);
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::_7 => {
-                            tabbar_c.set_active(6);
+                            ctx.tabbar.set_active(6);
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::_8 => {
-                            tabbar_c.set_active(7);
+                            ctx.tabbar.set_active(7);
                             return glib::Propagation::Stop;
                         }
                         gdk::Key::_9 => {
-                            let n = tabbar_c.count();
+                            let n = ctx.tabbar.count();
                             if n > 0 {
-                                tabbar_c.set_active(n - 1);
+                                ctx.tabbar.set_active(n - 1);
                             }
                             return glib::Propagation::Stop;
                         }
@@ -934,578 +1621,47 @@ impl MainWindow {
             window.add_controller(key_ctrl);
         }
 
-        // ---- Layout: tab strip → toolbar → content ----
+        // ---- Layout: tab strip → toolbar → overlay(content + status pill) ----
+        let content_overlay = Overlay::new();
+        content_overlay.set_vexpand(true);
+        content_overlay.set_hexpand(true);
+        content_overlay.set_child(Some(tabbar.content_widget()));
+        content_overlay.add_overlay(&status_pill);
+
         let vbox = GtkBox::new(Orientation::Vertical, 0);
         vbox.append(tabbar.strip_widget());
         vbox.append(toolbar.widget());
-        vbox.append(tabbar.content_widget());
+        vbox.append(&content_overlay);
         window.set_child(Some(&vbox));
 
-        window.present();
-
-        // ---- Khôi phục phiên (Session Restore) hoặc mở trang chủ ----
-        {
-            let saved_tabs = db.load_session_tabs().unwrap_or_default();
+        // ---- Startup Tabs: CLI URLs → Restore Session (if enabled) → Homepage ----
+        if let Some(urls) = initial_urls {
+            for u in &urls {
+                let normalized =
+                    navigation::normalize_url_with_search(u, &ctx.config.search_engine());
+                ctx.open_tab(&normalized);
+            }
+        } else if ctx.config.restore_session() {
+            let saved_tabs = ctx.db.load_session_tabs().unwrap_or_default();
             if saved_tabs.is_empty() {
-                let homepage = config.homepage();
-                Self::open_tab(
-                    &window,
-                    &tabs,
-                    &closed_tabs,
-                    &tabbar,
-                    &toolbar,
-                    &db,
-                    &active_tab_id,
-                    &total_blocked,
-                    &config,
-                    &homepage,
-                );
+                let homepage = ctx.config.homepage();
+                ctx.open_tab(&homepage);
             } else {
                 let mut active_idx = 0usize;
                 for (idx, (url, _title, is_active)) in saved_tabs.iter().enumerate() {
                     if *is_active {
                         active_idx = idx;
                     }
-                    Self::open_tab(
-                        &window,
-                        &tabs,
-                        &closed_tabs,
-                        &tabbar,
-                        &toolbar,
-                        &db,
-                        &active_tab_id,
-                        &total_blocked,
-                        &config,
-                        url,
-                    );
+                    ctx.open_tab(url);
                 }
-                tabbar.set_active(active_idx);
+                ctx.tabbar.set_active(active_idx);
             }
+        } else {
+            let homepage = ctx.config.homepage();
+            ctx.open_tab(&homepage);
         }
 
         Self { window }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn close_tab_by_id(
-        tab_id: u64,
-        window: &ApplicationWindow,
-        tabs: &Rc<RefCell<Vec<TabEntry>>>,
-        closed_tabs: &Rc<RefCell<Vec<String>>>,
-        tabbar: &Rc<TabBar>,
-        toolbar: &Rc<Toolbar>,
-        db: &Rc<Database>,
-        active_tab_id: &Rc<Cell<u64>>,
-        total_blocked: &Rc<Cell<u64>>,
-        config: &Rc<Config>,
-    ) {
-        if let Some(closing) = tabs.borrow().iter().find(|t| t.tab_id == tab_id) {
-            let u = closing.logical_url.borrow().clone();
-            if !u.is_empty() && u != "about:blank" && u != "kestrel://home" {
-                let mut stack = closed_tabs.borrow_mut();
-                if stack.len() >= MAX_CLOSED_TABS {
-                    stack.remove(0);
-                }
-                stack.push(u);
-            }
-        }
-
-        tabbar.close_tab(tab_id);
-        tabs.borrow_mut().retain(|t| t.tab_id != tab_id);
-
-        if tabs.borrow().is_empty() {
-            let home = config.homepage();
-            Self::open_tab(
-                window,
-                tabs,
-                closed_tabs,
-                tabbar,
-                toolbar,
-                db,
-                active_tab_id,
-                total_blocked,
-                config,
-                &home,
-            );
-        } else if let Some(new_active) = tabbar.active_tab_id() {
-            active_tab_id.set(new_active);
-            if let Some(tab) = tabs.borrow().iter().find(|t| t.tab_id == new_active) {
-                sync_chrome_for_tab(tab, toolbar, db, window, total_blocked.get());
-            }
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn open_tab(
-        window: &ApplicationWindow,
-        tabs: &Rc<RefCell<Vec<TabEntry>>>,
-        closed_tabs: &Rc<RefCell<Vec<String>>>,
-        tabbar: &Rc<TabBar>,
-        toolbar: &Rc<Toolbar>,
-        db: &Rc<Database>,
-        active_tab_id: &Rc<Cell<u64>>,
-        total_blocked: &Rc<Cell<u64>>,
-        config: &Rc<Config>,
-        url: &str,
-    ) {
-        let ucm = UserContentManager::new();
-        ucm.register_script_message_handler("kestrel");
-        let shield_init = format!("window.__kestrelShieldsLevel = {};", config.adblock_level());
-        ucm.add_script(&UserScript::new(&shield_init));
-        ucm.add_script(&UserScript::new(crate::compat::POLYFILL_SCRIPT));
-
-        let webview = WebView::with_user_content_manager(&ucm);
-        webview.set_hexpand(true);
-        webview.set_vexpand(true);
-
-        let logical_url = Rc::new(RefCell::new(url.to_string()));
-        let tab_title = Rc::new(RefCell::new("New Tab".to_string()));
-        let blocked_count = Rc::new(Cell::new(0u32));
-        let loading = Rc::new(Cell::new(false));
-        let blob_synced_level = Rc::new(Cell::new(0u8));
-        let zoom_percent = Rc::new(Cell::new(100u32));
-        let nav_history = Rc::new(RefCell::new(Vec::new()));
-        let nav_index = Rc::new(Cell::new(0usize));
-
-        let tab_id = {
-            let window_c = window.clone();
-            let tabs_c = tabs.clone();
-            let closed_c = closed_tabs.clone();
-            let tabbar_c = tabbar.clone();
-            let toolbar_c = toolbar.clone();
-            let db_c = db.clone();
-            let active_c = active_tab_id.clone();
-            let total_c = total_blocked.clone();
-            let config_c = config.clone();
-            tabbar.add_tab(&webview, "New Tab", move |closed_id| {
-                Self::close_tab_by_id(
-                    closed_id,
-                    &window_c,
-                    &tabs_c,
-                    &closed_c,
-                    &tabbar_c,
-                    &toolbar_c,
-                    &db_c,
-                    &active_c,
-                    &total_c,
-                    &config_c,
-                );
-            })
-        };
-
-        tabs.borrow_mut().push(TabEntry {
-            tab_id,
-            webview: webview.clone(),
-            logical_url: logical_url.clone(),
-            title: tab_title.clone(),
-            blocked_count: blocked_count.clone(),
-            loading: loading.clone(),
-            blob_synced_level: blob_synced_level.clone(),
-            zoom_percent: zoom_percent.clone(),
-            nav_history: nav_history.clone(),
-            nav_index: nav_index.clone(),
-            ucm: ucm.clone(),
-        });
-        active_tab_id.set(tab_id);
-
-        // ---- Message handler từ các trang nội bộ & Cosmetic Adblock ----
-        {
-            let window_c = window.clone();
-            let tabs_c = tabs.clone();
-            let closed_c = closed_tabs.clone();
-            let tabbar_c = tabbar.clone();
-            let toolbar_c = toolbar.clone();
-            let db_c = db.clone();
-            let config_c = config.clone();
-            let active_c = active_tab_id.clone();
-            let total_c = total_blocked.clone();
-            let blocked_c = blocked_count.clone();
-            ucm.connect_script_message_received(move |_ucm, _name, body| {
-                let Some(v) = parse_ipc_json(body) else {
-                    log::warn!("Invalid IPC JSON: {}", body);
-                    return;
-                };
-                let action = v.get("action").and_then(|a| a.as_str()).unwrap_or("");
-                let target_id = tab_id;
-                let is_active = active_c.get() == target_id;
-
-                match action {
-                    "adblock-cosmetic-hit" => {
-                        if config_c.adblock_level() == 0 {
-                            return;
-                        }
-                        let hit = v
-                            .get("count")
-                            .and_then(|c| c.as_u64())
-                            .unwrap_or(1)
-                            .min(500) as u32;
-                        let new_tab_count = blocked_c.get().saturating_add(hit);
-                        let new_total = total_c.get().saturating_add(hit as u64);
-                        blocked_c.set(new_tab_count);
-                        total_c.set(new_total);
-                        if is_active {
-                            toolbar_c
-                                .adblock()
-                                .set_blocked_count(new_tab_count, new_total);
-                        }
-                    }
-                    "open-new-tab" => {
-                        if let Some(u) = v.get("url").and_then(|u| u.as_str()) {
-                            let search_engine = config_c.search_engine();
-                            let normalized =
-                                navigation::normalize_url_with_search(u, &search_engine);
-                            Self::open_tab(
-                                &window_c,
-                                &tabs_c,
-                                &closed_c,
-                                &tabbar_c,
-                                &toolbar_c,
-                                &db_c,
-                                &active_c,
-                                &total_c,
-                                &config_c,
-                                &normalized,
-                            );
-                        }
-                    }
-                    "navigate" => {
-                        if let Some(u) = v.get("url").and_then(|u| u.as_str()) {
-                            let search_engine = config_c.search_engine();
-                            let normalized =
-                                navigation::normalize_url_with_search(u, &search_engine);
-                            if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == target_id)
-                            {
-                                navigate_tab(
-                                    tab,
-                                    &normalized,
-                                    &db_c,
-                                    &config_c,
-                                    &toolbar_c,
-                                    &tabbar_c,
-                                    &window_c,
-                                    &total_c,
-                                    is_active,
-                                );
-                            }
-                        }
-                    }
-                    "save-settings" => {
-                        let old_lang = config_c.language();
-                        if let Some(h) = v.get("homepage").and_then(|x| x.as_str()) {
-                            let _ = config_c.set_homepage(h);
-                        }
-                        if let Some(s) = v
-                            .get("search_engine")
-                            .or_else(|| v.get("search"))
-                            .and_then(|x| x.as_str())
-                        {
-                            let _ = config_c.set_search_engine(s);
-                        }
-                        if let Some(ua) = v.get("user_agent").and_then(|x| x.as_str()) {
-                            let _ = config_c.set_user_agent(ua);
-                        }
-                        if let Some(l) = v.get("language").and_then(|x| x.as_str()) {
-                            let _ = config_c.set_language(l);
-                        }
-                        if let Some(d) = v
-                            .get("dark_theme")
-                            .or_else(|| v.get("dark"))
-                            .and_then(|x| x.as_bool())
-                        {
-                            let _ = config_c.set_dark_theme(d);
-                            apply_window_theme(&window_c, d);
-                        }
-                        if let Some(ab) = v.get("adblock_level").and_then(|x| {
-                            x.as_u64()
-                                .or_else(|| x.as_str().and_then(|s| s.parse::<u64>().ok()))
-                        }) {
-                            let level = (ab as u8).min(2);
-                            let _ = config_c.set_adblock_level(level);
-                            toolbar_c.set_adblock_level(level);
-                            sync_adblock_to_all_tabs(&tabs_c, level);
-                        }
-                        if config_c.language() != old_lang {
-                            if let Some(tab) =
-                                tabs_c.borrow().iter().find(|t| t.tab_id == target_id)
-                            {
-                                let cur = tab.logical_url.borrow().clone();
-                                if internal_pages::classify(&cur) == Some(Page::Settings) {
-                                    navigate_tab_internal_no_push(
-                                        tab,
-                                        "kestrel://settings",
-                                        &db_c,
-                                        &config_c,
-                                        &toolbar_c,
-                                        &tabbar_c,
-                                        &window_c,
-                                        &total_c,
-                                        is_active,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                    "reset-settings" => {
-                        let _ = config_c.set_homepage("kestrel://home");
-                        let _ = config_c.set_search_engine("https://search.brave.com/search?q=");
-                        let _ = config_c.set_user_agent(shared::DEFAULT_USER_AGENT);
-                        let _ = config_c.set_language("en");
-                        let _ = config_c.set_dark_theme(true);
-                        let _ = config_c.set_adblock_level(1);
-                        apply_window_theme(&window_c, true);
-                        toolbar_c.set_adblock_level(1);
-                        sync_adblock_to_all_tabs(&tabs_c, 1);
-                        if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == target_id) {
-                            navigate_tab_internal_no_push(
-                                tab,
-                                "kestrel://settings",
-                                &db_c,
-                                &config_c,
-                                &toolbar_c,
-                                &tabbar_c,
-                                &window_c,
-                                &total_c,
-                                is_active,
-                            );
-                        }
-                    }
-                    "add-bookmark" => {
-                        if let (Some(u), Some(t)) = (
-                            v.get("url").and_then(|x| x.as_str()),
-                            v.get("title").and_then(|x| x.as_str()),
-                        ) {
-                            let norm = navigation::normalize_url(u);
-                            let title = if t.trim().is_empty() { &norm } else { t.trim() };
-                            if let Err(e) = db_c.insert_bookmark(&norm, title) {
-                                log::warn!("Add bookmark failed: {e}");
-                            }
-                        }
-                    }
-                    "remove-bookmark" => {
-                        if let Some(id) = v.get("id").and_then(|x| x.as_i64()) {
-                            let _ = db_c.remove_bookmark(id);
-                        } else if let Some(u) = v.get("url").and_then(|x| x.as_str()) {
-                            let norm = navigation::normalize_url(u);
-                            let _ = db_c.remove_bookmark_by_url(&norm);
-                            let _ = db_c.remove_bookmark_by_url(u);
-                        }
-                    }
-                    "clear-bookmarks" => {
-                        let _ = db_c.clear_bookmarks();
-                        if let Some(tab) = tabs_c.borrow().iter().find(|x| x.tab_id == target_id) {
-                            let cur = tab.logical_url.borrow().clone();
-                            navigate_tab_internal_no_push(
-                                tab,
-                                &cur,
-                                &db_c,
-                                &config_c,
-                                &toolbar_c,
-                                &tabbar_c,
-                                &window_c,
-                                &total_c,
-                                is_active,
-                            );
-                        }
-                    }
-                    "clear-history" => {
-                        if let Err(e) = db_c.clear_history() {
-                            log::warn!("Clear history failed: {e}");
-                        }
-                    }
-                    "delete-history" => {
-                        if let Some(id) = v.get("id").and_then(|x| x.as_i64()) {
-                            let _ = db_c.delete_history_item(id);
-                        }
-                    }
-                    _ => log::warn!("Unknown action: {}", action),
-                }
-            });
-        }
-
-        // ---- Title changed ----
-        {
-            let tabbar_c = tabbar.clone();
-            let window_c = window.clone();
-            let active_c = active_tab_id.clone();
-            let title_c = tab_title.clone();
-            webview.connect_title_notify(move |wv| {
-                let title = wv
-                    .title()
-                    .filter(|t| !t.trim().is_empty())
-                    .unwrap_or_else(|| "Untitled".into());
-                *title_c.borrow_mut() = title.clone();
-                tabbar_c.set_tab_title(tab_id, &title);
-                if active_c.get() == tab_id {
-                    window_c.set_title(Some(&format!("{} — Kestrel Browser", title)));
-                }
-            });
-        }
-
-        // ---- URI changed ----
-        {
-            let toolbar_c = toolbar.clone();
-            let active_c = active_tab_id.clone();
-            let logical_c = logical_url.clone();
-            let blocked_c = blocked_count.clone();
-            let total_c = total_blocked.clone();
-            let db_c = db.clone();
-            let tabs_c = tabs.clone();
-            webview.connect_uri_notify(move |wv| {
-                if let Some(uri) = wv.uri() {
-                    if uri.starts_with("data:") {
-                        return;
-                    }
-                    let current_logical = logical_c.borrow().clone();
-                    if uri == "about:blank" && is_internal_or_about(&current_logical) {
-                        return;
-                    }
-                    *logical_c.borrow_mut() = uri.clone();
-                    if let Some(tab) = tabs_c.borrow().iter().find(|t| t.tab_id == tab_id) {
-                        tab.record_navigation(&uri);
-                        if active_c.get() == tab_id {
-                            toolbar_c.set_nav_state(tab.can_go_back(), tab.can_go_forward());
-                        }
-                    }
-                    if active_c.get() == tab_id {
-                        toolbar_c.omnibox().set_text(&uri);
-                        toolbar_c.omnibox().set_bookmarked(db_c.is_bookmarked(&uri));
-                        toolbar_c
-                            .adblock()
-                            .set_blocked_count(blocked_c.get(), total_c.get());
-                    }
-                }
-            });
-        }
-
-        // ---- Load state changed (CHỈ đồng bộ adblock_blob khi tải trang mạng http/https) ----
-        {
-            let db_c = db.clone();
-            let tabbar_c = tabbar.clone();
-            let toolbar_c = toolbar.clone();
-            let active_c = active_tab_id.clone();
-            let logical_c = logical_url.clone();
-            let loading_c = loading.clone();
-            let config_c = config.clone();
-            let synced_lvl_c = blob_synced_level.clone();
-            webview.connect_load_changed(move |wv, event| {
-                let current_logical = logical_c.borrow().clone();
-                let is_internal = is_internal_or_about(&current_logical);
-
-                if !is_internal {
-                    let lv = config_c.adblock_level();
-                    if synced_lvl_c.get() != lv {
-                        wv.set_adblock_level(lv as i32);
-                        if lv > 0 {
-                            if let Some(blob) = crate::adblock_rules::try_get_blob_for_level(lv) {
-                                if !blob.is_empty() {
-                                    wv.set_adblock_blob(blob.to_vec());
-                                    synced_lvl_c.set(lv);
-                                }
-                            }
-                        } else {
-                            synced_lvl_c.set(0);
-                        }
-                    }
-                }
-
-                match event {
-                    LoadEvent::Finished => {
-                        if loading_c.get() {
-                            loading_c.set(false);
-                            tabbar_c.set_tab_loading(tab_id, false, is_internal);
-                        }
-                        if active_c.get() == tab_id {
-                            toolbar_c.set_loading(false);
-                        }
-                        if let Some(uri) = wv.uri() {
-                            if uri.starts_with("http://") || uri.starts_with("https://") {
-                                let title = wv
-                                    .title()
-                                    .filter(|t| !t.trim().is_empty())
-                                    .unwrap_or_else(|| uri.clone());
-                                let _ = db_c.insert_history(&uri, &title);
-                            }
-                        }
-                    }
-                    _ => {
-                        if !loading_c.get() {
-                            loading_c.set(true);
-                            tabbar_c.set_tab_loading(tab_id, true, is_internal);
-                        }
-                        if active_c.get() == tab_id {
-                            toolbar_c.set_loading(true);
-                        }
-                    }
-                }
-            });
-        }
-
-        // ---- Adblock blocked (Network level) ----
-        {
-            let blocked_c = blocked_count.clone();
-            let total_c = total_blocked.clone();
-            let active_c = active_tab_id.clone();
-            let toolbar_c = toolbar.clone();
-            webview.connect_adblock_blocked(move |_wv, url, resource_type| {
-                let new_tab_count = blocked_c.get().saturating_add(1);
-                let new_total = total_c.get().saturating_add(1);
-                blocked_c.set(new_tab_count);
-                total_c.set(new_total);
-                log::debug!(
-                    "[Shields] Blocked #{new_tab_count} (total {new_total}): {url} ({resource_type})"
-                );
-                if active_c.get() == tab_id {
-                    toolbar_c
-                        .adblock()
-                        .set_blocked_count(new_tab_count, new_total);
-                }
-            });
-        }
-
-        // ---- Popups (`target="_blank"` / `window.open`) ----
-        {
-            let window_c = window.clone();
-            let tabs_c = tabs.clone();
-            let closed_c = closed_tabs.clone();
-            let tabbar_c = tabbar.clone();
-            let toolbar_c = toolbar.clone();
-            let db_c = db.clone();
-            let active_c = active_tab_id.clone();
-            let total_c = total_blocked.clone();
-            let config_c = config.clone();
-            webview.connect_create_web_view(move |_wv, popup_url| {
-                if !popup_url.trim().is_empty() {
-                    Self::open_tab(
-                        &window_c,
-                        &tabs_c,
-                        &closed_c,
-                        &tabbar_c,
-                        &toolbar_c,
-                        &db_c,
-                        &active_c,
-                        &total_c,
-                        &config_c,
-                        &popup_url,
-                    );
-                }
-            });
-        }
-
-        if let Some(entry) = tabs.borrow().iter().find(|t| t.tab_id == tab_id) {
-            navigate_tab(
-                entry,
-                url,
-                db,
-                config,
-                toolbar,
-                tabbar,
-                window,
-                total_blocked,
-                true,
-            );
-        }
-
-        tabbar.set_active_by_id(tab_id);
     }
 
     pub fn present(&self) {
@@ -1513,133 +1669,9 @@ impl MainWindow {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn step_tab_history(
-    tab: &TabEntry,
-    delta: isize,
-    db: &Database,
-    config: &Config,
-    toolbar: &Toolbar,
-    tabbar: &TabBar,
-    window: &ApplicationWindow,
-    total_blocked: &Rc<Cell<u64>>,
-) {
-    let target_url = {
-        let hist = tab.nav_history.borrow();
-        if hist.is_empty() {
-            return;
-        }
-        let cur = tab.nav_index.get() as isize;
-        let next = cur + delta;
-        if next < 0 || (next as usize) >= hist.len() {
-            return;
-        }
-        let next_idx = next as usize;
-        tab.nav_index.set(next_idx);
-        hist[next_idx].clone()
-    };
-
-    toolbar.set_nav_state(tab.can_go_back(), tab.can_go_forward());
-
-    navigate_tab_internal_no_push(
-        tab,
-        &target_url,
-        db,
-        config,
-        toolbar,
-        tabbar,
-        window,
-        total_blocked,
-        true,
-    );
-}
-
-fn sync_adblock_to_all_tabs(tabs: &Rc<RefCell<Vec<TabEntry>>>, level: u8) {
-    let maybe_blob = crate::adblock_rules::try_get_blob_for_level(level);
-    let js_sync = format!("window.__kestrelShieldsLevel = {};", level);
-    for tab in tabs.borrow().iter() {
-        tab.webview.evaluate_javascript(&js_sync);
-        let cur = tab.logical_url.borrow().clone();
-        if !is_internal_or_about(&cur) {
-            tab.webview.set_adblock_level(level as i32);
-            if level > 0 && tab.blob_synced_level.get() != level {
-                if let Some(blob) = maybe_blob {
-                    if !blob.is_empty() {
-                        tab.webview.set_adblock_blob(blob.to_vec());
-                        tab.blob_synced_level.set(level);
-                    }
-                }
-            } else if level == 0 {
-                tab.blob_synced_level.set(0);
-            }
-        }
-    }
-}
-
-fn apply_tab_zoom(tab: &TabEntry, percent: u32, toolbar: &Toolbar, is_active: bool) {
-    let clamped = percent.clamp(30, 300);
-    tab.zoom_percent.set(clamped);
-    let factor = (clamped as f64) / 100.0;
-    tab.webview.set_zoom_level(factor);
-    let js = format!("if (window.__kestrelSetZoom) {{ window.__kestrelSetZoom({factor:.2}); }}");
-    tab.webview.evaluate_javascript(&js);
-    if is_active {
-        toolbar.omnibox().set_zoom_percent(clamped);
-    }
-}
-
-fn save_current_session(tabs: &Rc<RefCell<Vec<TabEntry>>>, active_id: u64, db: &Database) {
-    let list: Vec<(String, String, bool)> = tabs
-        .borrow()
-        .iter()
-        .map(|t| {
-            let u = t.logical_url.borrow().clone();
-            let url = if u.trim().is_empty() || u == "about:blank" {
-                "kestrel://home".to_string()
-            } else {
-                u
-            };
-            let title = t.title.borrow().clone();
-            let is_active = t.tab_id == active_id;
-            (url, title, is_active)
-        })
-        .collect();
-    if let Err(e) = db.save_session_tabs(&list) {
-        log::warn!("Failed to save session tabs: {e}");
-    }
-}
-
-fn is_about_url(url: &str) -> bool {
-    let clean = url
-        .trim()
-        .split(&['?', '#'][..])
-        .next()
-        .unwrap_or("")
-        .trim_end_matches('/');
-    clean.eq_ignore_ascii_case("kestrel://about")
-}
-
-fn is_internal_or_about(url: &str) -> bool {
-    internal_pages::is_internal(url) || is_about_url(url)
-}
-
-fn apply_window_theme(window: &ApplicationWindow, dark: bool) {
-    if dark {
-        window.remove_css_class("theme-light");
-    } else {
-        window.add_css_class("theme-light");
-    }
-}
-
-fn sync_chrome_for_tab(
-    tab: &TabEntry,
-    toolbar: &Toolbar,
-    db: &Database,
-    window: &ApplicationWindow,
-    session_blocked: u64,
-) {
+fn effective_display_url(tab: &TabEntry) -> String {
     let logical = tab.logical_url.borrow().clone();
-    let display_url = if !logical.is_empty() && is_internal_or_about(&logical) {
+    if !logical.is_empty() && internal_pages::is_internal(&logical) {
         logical
     } else if let Some(uri) = tab.webview.uri() {
         if uri.starts_with("data:") || (uri == "about:blank" && !logical.is_empty()) {
@@ -1649,334 +1681,14 @@ fn sync_chrome_for_tab(
         }
     } else {
         logical
-    };
+    }
+}
 
-    toolbar.omnibox().set_text(&display_url);
-    toolbar
-        .omnibox()
-        .set_bookmarked(db.is_bookmarked(&display_url));
-    toolbar.omnibox().set_zoom_percent(tab.zoom_percent.get());
-    toolbar
-        .adblock()
-        .set_blocked_count(tab.blocked_count.get(), session_blocked);
-    toolbar.set_loading(tab.loading.get());
-    toolbar.set_nav_state(tab.can_go_back(), tab.can_go_forward());
-
-    let title = tab.title.borrow().clone();
-    if title.trim().is_empty() {
-        window.set_title(Some("Kestrel Browser"));
+fn apply_window_theme(window: &ApplicationWindow, dark: bool) {
+    if dark {
+        window.remove_css_class("theme-light");
     } else {
-        window.set_title(Some(&format!("{} — Kestrel Browser", title)));
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn reload_tab(
-    tab: &TabEntry,
-    db: &Database,
-    config: &Config,
-    toolbar: &Toolbar,
-    tabbar: &TabBar,
-    window: &ApplicationWindow,
-    total_blocked: &Rc<Cell<u64>>,
-) {
-    let current_url = tab.logical_url.borrow().clone();
-    if is_internal_or_about(&current_url) {
-        navigate_tab_internal_no_push(
-            tab,
-            &current_url,
-            db,
-            config,
-            toolbar,
-            tabbar,
-            window,
-            total_blocked,
-            true,
-        );
-    } else {
-        tab.blocked_count.set(0);
-        toolbar.adblock().set_blocked_count(0, total_blocked.get());
-        tab.webview.reload();
-    }
-}
-
-fn toggle_active_bookmark(
-    tabs: &Rc<RefCell<Vec<TabEntry>>>,
-    active_id: u64,
-    db: &Database,
-    toolbar: &Toolbar,
-) {
-    if let Some(tab) = tabs.borrow().iter().find(|t| t.tab_id == active_id) {
-        let logical = tab.logical_url.borrow().clone();
-        let url = if !logical.is_empty() && !logical.starts_with("data:") {
-            logical
-        } else if let Some(u) = tab.webview.uri() {
-            u
-        } else {
-            return;
-        };
-
-        if url.is_empty()
-            || url.starts_with("data:")
-            || url == "about:blank"
-            || is_internal_or_about(&url)
-        {
-            return;
-        }
-
-        if db.is_bookmarked(&url) {
-            if let Err(e) = db.remove_bookmark_by_url(&url) {
-                log::warn!("Unbookmark failed: {e}");
-            } else {
-                toolbar.omnibox().set_bookmarked(false);
-            }
-        } else {
-            let title = tab
-                .webview
-                .title()
-                .filter(|t| !t.trim().is_empty())
-                .unwrap_or_else(|| url.clone());
-            if let Err(e) = db.insert_bookmark(&url, &title) {
-                log::warn!("Bookmark failed: {e}");
-            } else {
-                toolbar.omnibox().set_bookmarked(true);
-            }
-        }
-    }
-}
-
-fn set_tab_and_window_title(
-    tab: &TabEntry,
-    tabbar: &TabBar,
-    window: &ApplicationWindow,
-    title: &str,
-    is_active: bool,
-) {
-    *tab.title.borrow_mut() = title.to_string();
-    tabbar.set_tab_title(tab.tab_id, title);
-    if is_active {
-        window.set_title(Some(&format!("{} — Kestrel Browser", title)));
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn navigate_tab(
-    tab: &TabEntry,
-    url: &str,
-    db: &Database,
-    config: &Config,
-    toolbar: &Toolbar,
-    tabbar: &TabBar,
-    window: &ApplicationWindow,
-    total_blocked: &Rc<Cell<u64>>,
-    is_active: bool,
-) {
-    navigate_tab_impl(
-        tab,
-        url,
-        db,
-        config,
-        toolbar,
-        tabbar,
-        window,
-        total_blocked,
-        is_active,
-        true,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn navigate_tab_internal_no_push(
-    tab: &TabEntry,
-    url: &str,
-    db: &Database,
-    config: &Config,
-    toolbar: &Toolbar,
-    tabbar: &TabBar,
-    window: &ApplicationWindow,
-    total_blocked: &Rc<Cell<u64>>,
-    is_active: bool,
-) {
-    navigate_tab_impl(
-        tab,
-        url,
-        db,
-        config,
-        toolbar,
-        tabbar,
-        window,
-        total_blocked,
-        is_active,
-        false,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn navigate_tab_impl(
-    tab: &TabEntry,
-    url: &str,
-    db: &Database,
-    config: &Config,
-    toolbar: &Toolbar,
-    tabbar: &TabBar,
-    window: &ApplicationWindow,
-    total_blocked: &Rc<Cell<u64>>,
-    is_active: bool,
-    push_history: bool,
-) {
-    let clean_url = if let Some(q) = internal_pages::query_string(url) {
-        if internal_pages::classify(url) == Some(Page::Settings) {
-            apply_settings_query(q, config, window, toolbar);
-            "kestrel://settings"
-        } else {
-            url
-        }
-    } else if url.trim().is_empty() || url.trim() == "about:blank" {
-        "kestrel://home"
-    } else {
-        url
-    };
-
-    *tab.logical_url.borrow_mut() = clean_url.to_string();
-    tab.blocked_count.set(0);
-
-    if push_history {
-        tab.record_navigation(clean_url);
-    }
-
-    if is_active {
-        toolbar.omnibox().set_text(clean_url);
-        toolbar
-            .omnibox()
-            .set_bookmarked(db.is_bookmarked(clean_url));
-        toolbar.adblock().set_blocked_count(0, total_blocked.get());
-        toolbar.set_nav_state(tab.can_go_back(), tab.can_go_forward());
-    }
-
-    let is_internal = is_internal_or_about(clean_url);
-    if is_internal {
-        tabbar.set_tab_favicon(tab.tab_id, "web-browser-symbolic");
-    } else {
-        tabbar.set_tab_favicon(tab.tab_id, "text-x-generic-symbolic");
-    }
-
-    let lang = config.language();
-    let dark = config.dark_theme();
-
-    if is_about_url(clean_url) {
-        let html = render_about_html(&lang, dark);
-        tab.webview.load_html(&html, None);
-        set_tab_and_window_title(tab, tabbar, window, "About Kestrel", is_active);
-        return;
-    }
-
-    match internal_pages::classify(clean_url) {
-        Some(Page::Home) => {
-            let html = internal_pages::home::render_with_stats(
-                &lang,
-                dark,
-                db.bookmark_count(),
-                db.history_count(),
-                config.adblock_level(),
-                total_blocked.get(),
-            );
-            tab.webview.load_html(&html, None);
-            set_tab_and_window_title(tab, tabbar, window, "New Tab", is_active);
-        }
-        Some(Page::Settings) => {
-            let html = internal_pages::settings::render_full(
-                &lang,
-                &config.homepage(),
-                &config.search_engine(),
-                dark,
-                config.adblock_level(),
-                &config.user_agent(),
-            );
-            tab.webview.load_html(&html, None);
-            set_tab_and_window_title(tab, tabbar, window, "Settings", is_active);
-        }
-        Some(Page::History) => {
-            let records = db
-                .fetch_history(250)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|r| (r.id.unwrap_or(0), r.url, r.title, r.timestamp))
-                .collect::<Vec<_>>();
-            let html = internal_pages::history::render(&records, &lang, dark);
-            tab.webview.load_html(&html, None);
-            set_tab_and_window_title(tab, tabbar, window, "History", is_active);
-        }
-        Some(Page::Bookmarks) => {
-            let records = db
-                .fetch_bookmarks()
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|r| r.id.map(|id| (id, r.url, r.title)))
-                .collect::<Vec<_>>();
-            let html = internal_pages::bookmarks::render(&records, &lang, dark);
-            tab.webview.load_html(&html, None);
-            set_tab_and_window_title(tab, tabbar, window, "Bookmarks", is_active);
-        }
-        None => {
-            let lv = config.adblock_level();
-            tab.webview.set_adblock_level(lv as i32);
-            if lv > 0 && tab.blob_synced_level.get() != lv {
-                if let Some(blob) = crate::adblock_rules::try_get_blob_for_level(lv) {
-                    if !blob.is_empty() {
-                        tab.webview.set_adblock_blob(blob.to_vec());
-                        tab.blob_synced_level.set(lv);
-                    }
-                }
-            }
-            tab.webview.load_url(clean_url);
-        }
-    }
-}
-
-fn apply_settings_query(
-    query: &str,
-    config: &Config,
-    window: &ApplicationWindow,
-    toolbar: &Toolbar,
-) {
-    use std::collections::HashMap;
-    let params: HashMap<String, String> = url::form_urlencoded::parse(query.as_bytes())
-        .into_owned()
-        .collect();
-    if params.contains_key("reset") {
-        let _ = config.set_homepage("kestrel://home");
-        let _ = config.set_search_engine("https://search.brave.com/search?q=");
-        let _ = config.set_user_agent(shared::DEFAULT_USER_AGENT);
-        let _ = config.set_language("en");
-        let _ = config.set_dark_theme(true);
-        let _ = config.set_adblock_level(1);
-        apply_window_theme(window, true);
-        toolbar.set_adblock_level(1);
-        return;
-    }
-    if let Some(h) = params.get("homepage") {
-        let _ = config.set_homepage(h);
-    }
-    if let Some(s) = params.get("search_engine").or_else(|| params.get("search")) {
-        let _ = config.set_search_engine(s);
-    }
-    if let Some(ua) = params.get("user_agent") {
-        let _ = config.set_user_agent(ua);
-    }
-    if let Some(l) = params.get("language") {
-        let _ = config.set_language(l);
-    }
-    if let Some(d) = params.get("dark_theme").or_else(|| params.get("dark")) {
-        let is_dark = d == "true" || d == "1" || d == "on";
-        let _ = config.set_dark_theme(is_dark);
-        apply_window_theme(window, is_dark);
-    }
-    if let Some(ab) = params
-        .get("adblock_level")
-        .and_then(|v| v.parse::<u8>().ok())
-    {
-        let _ = config.set_adblock_level(ab);
-        toolbar.set_adblock_level(ab);
+        window.add_css_class("theme-light");
     }
 }
 
@@ -1997,10 +1709,23 @@ mod tests {
     }
 
     #[test]
-    fn test_about_url_detection() {
-        assert!(is_about_url("kestrel://about"));
-        assert!(is_about_url("KESTREL://ABOUT/"));
-        assert!(is_about_url("kestrel://about?foo=1"));
-        assert!(!is_about_url("kestrel://home"));
+    fn test_internal_about_page_classification() {
+        assert_eq!(
+            internal_pages::classify("kestrel://about"),
+            Some(Page::About)
+        );
+        assert_eq!(
+            internal_pages::classify("KESTREL://ABOUT/"),
+            Some(Page::About)
+        );
+        assert_eq!(
+            internal_pages::classify("kestrel://about?foo=1"),
+            Some(Page::About)
+        );
+        assert_eq!(internal_pages::classify("kestrel://home"), Some(Page::Home));
+        assert_eq!(
+            internal_pages::classify("kestrel://settings"),
+            Some(Page::Settings)
+        );
     }
 }

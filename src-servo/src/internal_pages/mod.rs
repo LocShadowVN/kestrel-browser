@@ -1,6 +1,8 @@
 // src-servo/src/internal_pages/mod.rs
-//! Quản lý trang nội bộ (`kestrel://`).
+#![forbid(unsafe_code)]
+//! Quản lý các trang nội bộ (`kestrel://`).
 
+pub mod about;
 pub mod bookmarks;
 pub mod history;
 pub mod home;
@@ -12,6 +14,7 @@ pub enum Page {
     Settings,
     History,
     Bookmarks,
+    About,
 }
 
 pub fn classify(url: &str) -> Option<Page> {
@@ -25,7 +28,8 @@ pub fn classify(url: &str) -> Option<Page> {
 
     match clean.as_str() {
         "kestrel://home" | "kestrel://newtab" | "kestrel://" | "kestrel:" => Some(Page::Home),
-        "kestrel://settings" | "kestrel://about" => Some(Page::Settings),
+        "kestrel://settings" => Some(Page::Settings),
+        "kestrel://about" => Some(Page::About),
         "kestrel://history" => Some(Page::History),
         "kestrel://bookmarks" => Some(Page::Bookmarks),
         _ => None,
@@ -68,6 +72,17 @@ pub fn sanitize_href(url: &str) -> String {
     }
 }
 
+pub fn host_label(url: &str) -> String {
+    url::Url::parse(url.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_else(|| url.trim().to_string())
+}
+
+/// Shared inline SVG of the Kestrel Falcon emblem scaled for internal pages.
+pub const KESTREL_LOGO_SVG: &str =
+    include_str!("../../../assets/icons/io.github.locshadowvn.Kestrel.svg");
+
 /// JS shim: gửi thông điệp từ trang nội bộ về tiến trình chính Kestrel qua console IPC.
 pub const NAV_SHIM: &str = r#"
 (function () {
@@ -87,12 +102,12 @@ pub const NAV_SHIM: &str = r#"
     }
   };
 
-  function sendNav(url) {
-    return window.__kestrelSend({ action: 'navigate', url: url });
+  function sendNav(url, newTab) {
+    return window.__kestrelSend({ action: newTab ? 'open-new-tab' : 'navigate', url: url });
   }
 
   document.addEventListener('click', function (e) {
-    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+    if (e.defaultPrevented || e.button !== 0 || e.altKey) {
       return;
     }
     var el = e.target;
@@ -106,7 +121,8 @@ pub const NAV_SHIM: &str = r#"
     }
     if (href.indexOf('kestrel://') === 0 || href.indexOf('http://') === 0 || href.indexOf('https://') === 0) {
       e.preventDefault();
-      sendNav(href);
+      var newTab = !!(e.ctrlKey || e.metaKey || el.getAttribute('target') === '_blank');
+      sendNav(href, newTab);
     }
   }, true);
 })();
