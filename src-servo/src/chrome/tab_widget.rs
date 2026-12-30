@@ -57,6 +57,7 @@ impl TabWidget {
 
         let container = GtkBox::new(Orientation::Horizontal, 0);
         container.add_css_class("kestrel-tab");
+        container.set_size_request(148, -1);
         container.set_hexpand(false);
         container.set_vexpand(false);
 
@@ -71,7 +72,8 @@ impl TabWidget {
 
         let label = Label::new(Some(title));
         label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        label.set_max_width_chars(20);
+        label.set_width_chars(10);
+        label.set_max_width_chars(18);
         label.set_single_line_mode(true);
         label.set_hexpand(true);
         label.set_xalign(0.0);

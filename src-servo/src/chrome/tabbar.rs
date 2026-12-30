@@ -11,7 +11,7 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Box as GtkBox, Button, EventControllerScroll, EventControllerScrollFlags, Notebook,
-    Orientation, PolicyType, ScrolledWindow, Widget,
+    Orientation, PackType, PolicyType, ScrolledWindow, Widget, WindowControls, WindowHandle,
 };
 
 use crate::chrome::icons;
@@ -26,7 +26,7 @@ struct TabMeta {
 }
 
 pub struct TabBar {
-    strip: GtkBox,
+    handle: WindowHandle,
     tabs_area: GtkBox,
     scroll: ScrolledWindow,
     notebook: Notebook,
@@ -83,7 +83,19 @@ impl TabBar {
         }
         scroll.add_controller(scroll_ctrl);
 
+        let brand_icon = icons::svg_image(icons::KESTREL_LOGO_COLOR, "web-browser-symbolic", 20);
+        brand_icon.add_css_class("kestrel-brand-badge");
+        brand_icon.add_css_class("kestrel-color-icon");
+        strip.append(&brand_icon);
         strip.append(&scroll);
+
+        let window_controls = WindowControls::new(PackType::End);
+        window_controls.add_css_class("kestrel-window-controls");
+        strip.append(&window_controls);
+
+        let handle = WindowHandle::new();
+        handle.add_css_class("kestrel-titlebar");
+        handle.set_child(Some(&strip));
 
         let notebook = Notebook::new();
         notebook.set_vexpand(true);
@@ -93,7 +105,7 @@ impl TabBar {
         notebook.add_css_class("kestrel-content");
 
         Self {
-            strip,
+            handle,
             tabs_area,
             scroll,
             notebook,
@@ -310,8 +322,8 @@ impl TabBar {
         self.new_tab_button.connect_clicked(move |_| cb());
     }
 
-    pub fn strip_widget(&self) -> &GtkBox {
-        &self.strip
+    pub fn strip_widget(&self) -> &WindowHandle {
+        &self.handle
     }
 
     pub fn content_widget(&self) -> &Notebook {

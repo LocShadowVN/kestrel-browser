@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 //! Trang giới thiệu & bảng phím tắt — kestrel://about.
 
-use crate::internal_pages::{escape_html, KESTREL_LOGO_SVG, NAV_SHIM};
+use crate::internal_pages::{escape_html, logo_svg_sized, NAV_SHIM};
 
 pub fn render(lang: &str, dark: bool) -> String {
     let vi = lang == "vi";
@@ -129,9 +129,10 @@ pub fn render(lang: &str, dark: bool) -> String {
     color: var(--muted); margin-bottom: 14px;
   }}
   .sc-grid {{
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px;
+    display: flex; flex-wrap: wrap; gap: 8px;
   }}
   .sc-row {{
+    flex: 1 1 280px;
     display: flex; justify-content: space-between; align-items: center; gap: 10px;
     padding: 9px 12px; background: var(--card-alt); border: 1px solid var(--border);
     border-radius: 10px; font-size: 13px;
@@ -180,7 +181,7 @@ pub fn render(lang: &str, dark: bool) -> String {
         lang = escape_html(safe_lang),
         theme_class = theme_class,
         title = t("About Kestrel", "Giới thiệu Kestrel"),
-        logo_svg = KESTREL_LOGO_SVG,
+        logo_svg = logo_svg_sized(60),
         desc = t(
             "An independent, pure-Rust, zero-telemetry Linux web browser pairing a native GTK4 chrome with the Servo 0.9 rendering engine, 6-slot shared-memory frame transport, and dual-layer ad & tracker Shields.",
             "Trình duyệt web độc lập viết hoàn toàn bằng Rust cho Linux, không thu thập dữ liệu, kết hợp giao diện GTK4 nguyên bản với nhân Servo 0.9, truyền khung hình bộ nhớ chia sẻ tốc độ cao và khiên chặn quảng cáo 2 tầng."

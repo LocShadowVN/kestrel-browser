@@ -7,6 +7,7 @@ use crate::internal_pages::{escape_html, sanitize_href, NAV_SHIM};
 pub fn render(records: &[(i64, String, String, Option<String>)], lang: &str, dark: bool) -> String {
     let vi = lang == "vi";
     let theme_class = if dark { "dark" } else { "light" };
+    let muted_hex = if dark { "#94a3b8" } else { "#475569" };
     let t = |en: &str, vn: &str| -> String {
         if vi {
             vn.to_string()
@@ -30,11 +31,12 @@ pub fn render(records: &[(i64, String, String, Option<String>)], lang: &str, dar
   <td class="act">
     <a class="open-tab" href="{href}" target="_blank" title="{new_tab_tip}">↗</a>
     <button class="del-row" data-id="{id}" title="{del_tip}">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{muted_hex}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
     </button>
   </td>
 </tr>"#,
             id = id,
+            muted_hex = muted_hex,
             href = escape_html(&safe_url),
             title = escape_html(display_title),
             url_disp = escape_html(url),

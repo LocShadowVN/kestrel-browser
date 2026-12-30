@@ -240,9 +240,6 @@ impl BrowserCtx {
         tab.zoom_percent.set(clamped);
         let factor = (clamped as f64) / 100.0;
         tab.webview.set_zoom_level(factor);
-        let js =
-            format!("if (window.__kestrelSetZoom) {{ window.__kestrelSetZoom({factor:.2}); }}");
-        tab.webview.evaluate_javascript(&js);
         if is_active {
             self.toolbar.set_zoom_percent(clamped);
         }
@@ -1621,15 +1618,16 @@ impl MainWindow {
             window.add_controller(key_ctrl);
         }
 
-        // ---- Layout: tab strip → toolbar → overlay(content + status pill) ----
+        // ---- Layout: CSD titlebar (tab strip + window controls) → toolbar → overlay(content + status pill) ----
         let content_overlay = Overlay::new();
         content_overlay.set_vexpand(true);
         content_overlay.set_hexpand(true);
         content_overlay.set_child(Some(tabbar.content_widget()));
         content_overlay.add_overlay(&status_pill);
 
+        window.set_titlebar(Some(tabbar.strip_widget()));
+
         let vbox = GtkBox::new(Orientation::Vertical, 0);
-        vbox.append(tabbar.strip_widget());
         vbox.append(toolbar.widget());
         vbox.append(&content_overlay);
         window.set_child(Some(&vbox));

@@ -7,6 +7,8 @@ use crate::internal_pages::{escape_html, host_label, sanitize_href, NAV_SHIM};
 pub fn render(records: &[(i64, String, String)], lang: &str, dark: bool) -> String {
     let vi = lang == "vi";
     let theme_class = if dark { "dark" } else { "light" };
+    let accent_hex = if dark { "#f59e0b" } else { "#d97706" };
+    let muted_hex = if dark { "#94a3b8" } else { "#475569" };
     let t = |en: &str, vn: &str| -> String {
         if vi {
             vn.to_string()
@@ -27,16 +29,18 @@ pub fn render(records: &[(i64, String, String)], lang: &str, dark: bool) -> Stri
         let domain = host_label(url);
         rows.push_str(&format!(
             r#"<li class="item" data-search="{search_text}">
-  <svg class="bm-icon" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+  <svg class="bm-icon" width="15" height="15" viewBox="0 0 24 24" fill="{accent_hex}" stroke="{accent_hex}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
   <a class="title" href="{href}">{title}</a>
   <span class="domain-pill">{domain}</span>
   <span class="url">{url_disp}</span>
   <a class="open-tab" href="{href}" target="_blank" title="{new_tab_tip}">↗</a>
   <button class="remove" data-id="{id}" data-url="{url_attr}" title="{remove_tip}">
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{muted_hex}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
   </button>
 </li>"#,
             id = id,
+            accent_hex = accent_hex,
+            muted_hex = muted_hex,
             href = escape_html(&safe_url),
             title = escape_html(display_title),
             domain = escape_html(&domain),
@@ -210,7 +214,7 @@ pub fn render(records: &[(i64, String, String)], lang: &str, dark: bool) -> Stri
         li.setAttribute('data-search', (title + ' ' + url).toLowerCase());
 
         var iconWrap = document.createElement('span');
-        iconWrap.innerHTML = '<svg class="bm-icon" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+        iconWrap.innerHTML = '<svg class="bm-icon" width="15" height="15" viewBox="0 0 24 24" fill="{accent_hex}" stroke="{accent_hex}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
         if (iconWrap.firstChild) li.appendChild(iconWrap.firstChild);
 
         var a = document.createElement('a');
@@ -238,7 +242,7 @@ pub fn render(records: &[(i64, String, String)], lang: &str, dark: bool) -> Stri
         btn.className = 'remove';
         btn.setAttribute('data-url', url);
         btn.title = 'Remove';
-        btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+        btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{muted_hex}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
 
         li.appendChild(a);
         li.appendChild(pill);
@@ -308,6 +312,8 @@ pub fn render(records: &[(i64, String, String)], lang: &str, dark: bool) -> Stri
 </html>"#,
         lang = escape_html(lang),
         theme_class = theme_class,
+        accent_hex = accent_hex,
+        muted_hex = muted_hex,
         heading = t("Bookmarks", "Dấu trang"),
         count = records.len(),
         items_lbl = t("saved items", "trang đã lưu"),

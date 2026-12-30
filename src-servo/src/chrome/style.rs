@@ -20,7 +20,7 @@ window.kestrel-window.theme-light {
 
 /* Chuyển các icon SVG đơn sắc sáng sang màu than chì sắc nét trong Light Mode,
    đồng thời giữ nguyên màu gốc cho các icon màu thương hiệu / trạng thái (.kestrel-color-icon). */
-window.theme-light .kestrel-tab-strip image:not(.kestrel-color-icon),
+window.theme-light .kestrel-tabs-scroll image:not(.kestrel-color-icon),
 window.theme-light .kestrel-toolbar button.kestrel-toolbar-button image:not(.kestrel-color-icon),
 window.theme-light .kestrel-toolbar menubutton.kestrel-toolbar-button image:not(.kestrel-color-icon),
 window.theme-light .kestrel-omnibox-security image:not(.kestrel-color-icon),
@@ -50,17 +50,61 @@ window.theme-light menubutton > button:focus-visible {
 }
 
 /* ============================================================
-   TAB STRIP
+   INTEGRATED CSD TITLEBAR & TAB STRIP
    ============================================================ */
-.kestrel-tab-strip {
+windowhandle.kestrel-titlebar {
     background: #090b10;
-    padding: 5px 8px 4px 8px;
-    min-height: 40px;
     border-bottom: 1px solid #181c28;
 }
-window.theme-light .kestrel-tab-strip {
+window.theme-light windowhandle.kestrel-titlebar {
     background: #dfe4ef;
     border-bottom: 1px solid #c9d0df;
+}
+
+.kestrel-tab-strip {
+    background: transparent;
+    padding: 5px 8px 0 10px;
+    min-height: 40px;
+}
+
+.kestrel-brand-badge {
+    margin: 0 8px 5px 2px;
+    opacity: 0.96;
+}
+
+.kestrel-window-controls {
+    margin: 0 0 4px 6px;
+}
+.kestrel-window-controls > button {
+    background: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    min-width: 28px;
+    min-height: 28px;
+    border-radius: 7px;
+    margin: 0 2px;
+    color: #cbd5e1;
+    transition: background-color 90ms ease, color 90ms ease;
+}
+.kestrel-window-controls > button:hover {
+    background: rgba(255, 255, 255, 0.10);
+    color: #ffffff;
+}
+.kestrel-window-controls > button.close:hover {
+    background: #dc2626;
+    color: #ffffff;
+}
+window.theme-light .kestrel-window-controls > button {
+    color: #334155;
+}
+window.theme-light .kestrel-window-controls > button:hover {
+    background: rgba(15, 23, 42, 0.08);
+    color: #0f172a;
+}
+window.theme-light .kestrel-window-controls > button.close:hover {
+    background: #dc2626;
+    color: #ffffff;
 }
 
 .kestrel-tabs-scroll {
@@ -75,16 +119,16 @@ window.theme-light .kestrel-tab-strip {
 }
 
 .kestrel-tabs-area {
-    min-height: 31px;
+    min-height: 35px;
 }
 
 .kestrel-tab {
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 9px;
-    min-height: 31px;
+    border-bottom: none;
+    border-radius: 9px 9px 0 0;
+    min-height: 34px;
     min-width: 144px;
-    max-width: 232px;
     margin: 0 2px;
     color: #94a3b8;
     transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
@@ -94,9 +138,9 @@ window.theme-light .kestrel-tab-strip {
     color: #e2e8f0;
 }
 .kestrel-tab.active {
-    background: #161a25;
+    background: #131722;
     color: #f8fafc;
-    border-color: #2c3348;
+    border-color: #212636;
     box-shadow: inset 0 2px 0 #f59e0b;
 }
 
@@ -109,10 +153,10 @@ window.theme-light .kestrel-tab:hover {
     color: #0f172a;
 }
 window.theme-light .kestrel-tab.active {
-    background: #ffffff;
+    background: #fafbfd;
     color: #0f172a;
-    border-color: #c5cde0;
-    box-shadow: inset 0 2px 0 #d97706, 0 1px 3px rgba(15, 23, 42, 0.06);
+    border-color: #d5dbe8;
+    box-shadow: inset 0 2px 0 #d97706;
 }
 
 .kestrel-tab-body {
@@ -186,7 +230,7 @@ window.theme-light .kestrel-tab-close:hover {
     min-width: 31px;
     min-height: 31px;
     padding: 0;
-    margin: 0 2px 0 4px;
+    margin: 0 2px 4px 4px;
     color: #cbd5e1;
     transition: background-color 100ms ease;
 }
@@ -271,7 +315,7 @@ menubutton.kestrel-omnibox-security > button > arrow,
     border: 1px solid #252b3d;
     border-radius: 18px;
     padding: 1px 6px 1px 6px;
-    min-height: 35px;
+    min-height: 34px;
     margin: 0 8px;
     transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
 }

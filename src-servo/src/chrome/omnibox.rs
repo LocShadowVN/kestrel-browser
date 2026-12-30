@@ -163,6 +163,7 @@ impl Omnibox {
             let sel_c = suggest_selected.clone();
             let act_c = activate_cb.clone();
             let entry_c = entry.clone();
+            let container_c = container.clone();
 
             entry.connect_changed(move |e| {
                 if prog_c.get() {
@@ -257,6 +258,8 @@ impl Omnibox {
                     btns_c.borrow_mut().push(row_btn);
                 }
 
+                let target_w = container_c.width().clamp(360, 760);
+                pop_c.set_size_request(target_w, -1);
                 pop_c.popup();
             });
         }

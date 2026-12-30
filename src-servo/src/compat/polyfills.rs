@@ -356,36 +356,6 @@ pub const POLYFILL_SCRIPT: &str = r#"
                     }
                 }
             }, true);
-
-            var BAIT_CLASS_RE = /\b(adsbox|pub_300x250|pub_728x90|text-ad|textAd|text_ad|text_ads|ad-tester|adbanner|ad-placeholder)\b/i;
-            function isBaitElement(el) {
-                if (!isShieldsEnabled() || !el || el.nodeType !== 1) return false;
-                var cls = (typeof el.className === 'string' ? el.className : '') + ' ' + (el.id || '');
-                return BAIT_CLASS_RE.test(cls) && el.children.length === 0;
-            }
-
-            if (typeof HTMLElement !== 'undefined') {
-                var origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
-                var origOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
-                if (origOffsetHeight && origOffsetHeight.get) {
-                    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
-                        get: function () {
-                            if (isBaitElement(this)) return 250;
-                            return origOffsetHeight.get.call(this);
-                        },
-                        configurable: true
-                    });
-                }
-                if (origOffsetWidth && origOffsetWidth.get) {
-                    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
-                        get: function () {
-                            if (isBaitElement(this)) return 300;
-                            return origOffsetWidth.get.call(this);
-                        },
-                        configurable: true
-                    });
-                }
-            }
         } catch (_) {}
     }
 
@@ -570,15 +540,8 @@ pub const POLYFILL_SCRIPT: &str = r#"
         }
     }
 
-    // ---- 4. Built-in Find-in-Page (`window.__kestrelFind`) & Page Zoom (`window.__kestrelSetZoom`) ----
+    // ---- 4. Built-in Find-in-Page (`window.__kestrelFind`) ----
     if (typeof window !== 'undefined') {
-        window.__kestrelSetZoom = function (factor) {
-            var z = Number(factor) || 1;
-            if (document && document.documentElement) {
-                document.documentElement.style.zoom = String(z);
-            }
-        };
-
         var findState = {
             query: '',
             matches: [],

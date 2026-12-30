@@ -83,6 +83,14 @@ pub fn host_label(url: &str) -> String {
 pub const KESTREL_LOGO_SVG: &str =
     include_str!("../../../assets/icons/io.github.locshadowvn.Kestrel.svg");
 
+/// Returns the Falcon logo SVG with explicit pixel dimensions so Servo 0.9 sizes it crisply.
+pub fn logo_svg_sized(px: u32) -> String {
+    KESTREL_LOGO_SVG.replace(
+        r#"width="256" height="256""#,
+        &format!(r#"width="{px}" height="{px}""#),
+    )
+}
+
 /// JS shim: gửi thông điệp từ trang nội bộ về tiến trình chính Kestrel qua console IPC.
 pub const NAV_SHIM: &str = r#"
 (function () {

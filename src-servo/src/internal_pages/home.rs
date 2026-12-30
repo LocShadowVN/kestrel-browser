@@ -4,7 +4,7 @@
 //! Thiết kế Dashboard Obsidian Carbon & Alabaster Light với Logo Kestrel Falcon,
 //! thống kê Kestrel Shields trực quan, tìm kiếm thông minh và lưới truy cập nhanh.
 
-use crate::internal_pages::{escape_html, host_label, sanitize_href, KESTREL_LOGO_SVG, NAV_SHIM};
+use crate::internal_pages::{escape_html, host_label, logo_svg_sized, sanitize_href, NAV_SHIM};
 
 fn search_engine_name(search_engine: &str) -> &'static str {
     let s = search_engine.to_ascii_lowercase();
@@ -59,6 +59,8 @@ pub fn render_dashboard(
     let vi = lang == "vi";
     let safe_lang = if vi { "vi" } else { "en" };
     let theme_class = if dark { "dark" } else { "light" };
+    let muted_hex = if dark { "#94a3b8" } else { "#475569" };
+    let accent_hex = if dark { "#f59e0b" } else { "#d97706" };
 
     let t = |en: &str, vn: &str| -> String {
         if vi {
@@ -133,7 +135,7 @@ pub fn render_dashboard(
     }
 
     format!(
-        r#"<!DOCTYPE html>
+        r##"<!DOCTYPE html>
 <html lang="{lang}" class="{theme_class}">
 <head>
 <meta charset="utf-8">
@@ -293,14 +295,16 @@ pub fn render_dashboard(
   }}
   .search-btn:hover {{ opacity: 0.9; }}
   .stats-strip {{
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 12px;
     width: 100%;
     max-width: 720px;
     margin-bottom: 28px;
   }}
   .stat-box {{
+    flex: 1 1 156px;
+    min-width: 148px;
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 13px;
@@ -348,14 +352,15 @@ pub fn render_dashboard(
     margin: 2px 0 10px 4px;
   }}
   .quick-grid {{
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(166px, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 10px;
     width: 100%;
     max-width: 720px;
     margin-bottom: 22px;
   }}
   .site-tile {{
+    flex: 1 1 164px;
     display: flex;
     align-items: center;
     gap: 11px;
@@ -446,14 +451,14 @@ pub fn render_dashboard(
   </div>
 
   <form id="home-search-form" class="search-form" action="https://search.brave.com/search" method="get">
-    <svg class="search-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg class="search-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="{muted_hex}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
     </svg>
     <input id="home-search-input" class="search-input" type="text" name="q" placeholder="{search_placeholder}" autocomplete="off" autofocus>
     <span class="search-engine-tag">{engine_badge}</span>
     <span class="kbd-hint">/</span>
     <button id="home-search-btn" class="search-btn" type="submit" title="Go" aria-label="Search">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0b0d13" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>
       </svg>
     </button>
@@ -512,7 +517,7 @@ pub fn render_dashboard(
     </a>
     <a class="site-tile" href="kestrel://settings">
       <div class="site-badge accent">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="{accent_hex}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </div>
       <div class="site-info"><div class="site-name">{settings_card}</div><div class="site-domain">kestrel://settings</div></div>
     </a>
@@ -566,11 +571,13 @@ pub fn render_dashboard(
     }})();
   </script>
 </body>
-</html>"#,
+</html>"##,
         lang = escape_html(safe_lang),
         theme_class = theme_class,
         title = t("New Tab", "Tab mới"),
-        logo_svg = KESTREL_LOGO_SVG,
+        logo_svg = logo_svg_sized(52),
+        muted_hex = muted_hex,
+        accent_hex = accent_hex,
         engine_badge = escape_html(engine_badge),
         shield_dot_class = shield_dot_class,
         total_blocked = total_blocked,

@@ -17,7 +17,7 @@ path = "src/main.rs"
 [dependencies]
 shared = { path = "../shared" }
 
-servo-gtk = { git = "https://github.com/LocShadowVN/servo-gtk.git", rev = "14b2acd66edb27b4befb1262d0337f3ded6b9b97" }
+servo-gtk = { git = "https://github.com/LocShadowVN/servo-gtk.git", rev = "044dd1b16de8d313d7298853c0aa27f1defd02e2" }
 
 gtk4 = { version = "0.11", features = ["v4_12"] }
 glib = { version = "0.22", features = ["v2_74"] }
